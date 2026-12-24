@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en" manifest="/cache.appcache">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PS5 14.xx Host Tile Installer v[[VERSION_PLACEHOLDER]] by Edigax</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body data-version="[[VERSION_PLACEHOLDER]]">
+  <main>
+    <div class="logoWrap">
+      <img class="logo" src="/logo.svg" alt="PS5 14.xx Host" />
+    </div>
+    <h1>PS5 14.xx Host Tile Installer</h1>
+    <div class="subtitle">Offline AppCache &bull; PS5 14.00 &ndash; 14.23</div>
+    <p id="status">Caching offline host files...</p>
+    <p id="detail">Please wait. Keep this page open until the homescreen tile installs.</p>
+
+    <div id="progress" role="progressbar" aria-label="Cache download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+      <div id="progressBar"></div>
+      <div id="percent">0%</div>
+    </div>
+    <div id="logContainer" hidden></div>
+  </main>
+
+  <footer id="footer">
+    <div class="footerMain">PS5 14.xx Host v[[VERSION_PLACEHOLDER]] by Edigax (built [[BUILD_TIME_PLACEHOLDER]])</div>
+    <div class="footerCredits">Credits: Edigax &bull; BreadJS, Ascend &amp; GK1899 (ElNino) &bull; john-tornblom (elfldr / SDK) &bull; itsPLK (tile installer / pldmgr)</div>
+  </footer>
+
+  <div id="cacheCorruptOverlay" role="dialog" aria-modal="true" aria-labelledby="repairTitle" aria-describedby="repairMessage" hidden>
+    <div class="card">
+      <h2 id="repairTitle">WebKit cache appears corrupted</h2>
+      <p id="repairMessage">Clearing WebKit browser data may fix the issue. This removes AppCache, cookies, and local storage for the current user.</p>
+      <div class="actions">
+        <button type="button" id="repair" class="btn primary" hidden>Clear WebKit Data &amp; Retry</button>
+        <button type="button" id="cancelRepair" class="btn secondary">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/installer.js"></script>
+</body>
+</html>

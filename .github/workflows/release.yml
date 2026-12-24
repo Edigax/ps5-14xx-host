@@ -20,8 +20,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Package self-host archive
-        id: pkg
+      - name: Determine tag and version
+        id: meta
         run: |
           if [[ "${GITHUB_REF:-}" == refs/tags/* ]]; then
             TAG="${GITHUB_REF_NAME}"
@@ -30,20 +30,64 @@ jobs:
           else
             TAG="ps5-14xx-host-v1.0.0"
           fi
+          VERSION="${TAG#ps5-14xx-host-v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Install toolchain dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential clang-18 lld-18 llvm-18 make python3 \
+            python3-pyelftools librsvg2-bin wget curl unzip ca-certificates zip
+          sudo ln -sf /usr/bin/clang-18 /usr/local/bin/clang
+          sudo ln -sf /usr/bin/clang++-18 /usr/local/bin/clang++
+          sudo ln -sf /usr/bin/ld.lld-18 /usr/local/bin/ld.lld
+
+      - name: Install PS5 Payload SDK
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          SDK_URL="$(curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" \
+            https://api.github.com/repos/ps5-payload-dev/sdk/releases/latest | \
+            python3 -c "import sys,json; d=json.load(sys.stdin); print(next(a['browser_download_url'] for a in d['assets'] if a['name']=='ps5-payload-sdk.zip'))")"
+          curl -fsSL -o "$RUNNER_TEMP/ps5-payload-sdk.zip" "$SDK_URL"
+          sudo mkdir -p /opt
+          sudo unzip -q -o "$RUNNER_TEMP/ps5-payload-sdk.zip" -d /opt
+          sudo chown -R "$(id -u):$(id -g)" /opt/ps5-payload-sdk
+          echo "PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk" >> "$GITHUB_ENV"
+          echo "/opt/ps5-payload-sdk/bin" >> "$GITHUB_PATH"
+          /opt/ps5-payload-sdk/bin/prospero-clang --version
+
+      - name: Build static libmicrohttpd for PS5 SDK
+        run: bash tile/tools/build_deps.sh
+
+      - name: Build offline tile ELF and static host bundle
+        id: pkg
+        run: |
+          VERSION="${{ steps.meta.outputs.version }}"
+          TAG="${{ steps.meta.outputs.tag }}"
+          ELF="ps5-14xx-tile-v${VERSION}.elf"
           ARCHIVE="${TAG}.zip"
+
+          make -C tile clean all VERSION="${VERSION}"
+          cp "tile/${ELF}" "./${ELF}"
+
           mkdir -p stage
-          cp index.html elnino.html cache.appcache .nojekyll elfldr.elf README.md stage/
+          cp index.html elnino.html cache.appcache .nojekyll elfldr.elf LICENSE README.md stage/
           cp -r src payloads stage/
           (cd stage && zip -qr "../${ARCHIVE}" .)
           rm -rf stage
-          sha256sum "${ARCHIVE}" > sha256sums.txt
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+          sha256sum "${ELF}" "${ARCHIVE}" > sha256sums.txt
+          echo "elf=${ELF}" >> "$GITHUB_OUTPUT"
           echo "archive=${ARCHIVE}" >> "$GITHUB_OUTPUT"
 
       - name: Delete previous releases and publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.pkg.outputs.tag }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          ELF: ${{ steps.pkg.outputs.elf }}
           ARCHIVE: ${{ steps.pkg.outputs.archive }}
         run: |
           for OLD in $(gh release list --limit 50 --json tagName --jq '.[].tagName'); do
@@ -56,11 +100,14 @@ jobs:
 
           ## PS5 14.xx Host ${TAG}
 
-          Offline-capable GitHub Pages &amp; self-hostable WebKit/kernel host for **PS5 14.00 &ndash; 14.23** powered by **ElNino** with **AppCache offline caching**.
+          Offline-capable GitHub Pages host and experimental **Home Screen Offline Tile Installer ELF** for **PS5 14.00 &ndash; 14.23** powered by **ElNino**.
+
+          ### Downloads
+          - \`${ELF}\` &mdash; **Experimental Offline Tile Installer ELF** (`EX1400001`): caches `ps5-14xx-host` locally on `127.0.0.1:18184` and installs a Home Screen tile so you can launch without User's Guide (please test after jailbreak + Payload Manager and report results in [Issues](https://github.com/Edigax/ps5-14xx-host/issues))
+          - \`${ARCHIVE}\` &mdash; Full static host bundle for local web server / offline self-hosting
+          - \`sha256sums.txt\` &mdash; SHA-256 checksums
 
           - **Live Host:** <https://edigax.github.io/ps5-14xx-host/>
-          - \`${ARCHIVE}\` &mdash; Full static host bundle for local web server / offline hosting
-          - \`sha256sums.txt\` &mdash; SHA-256 checksum
 
           \`\`\`
           $(cat sha256sums.txt)
@@ -68,9 +115,9 @@ jobs:
           EOF
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --draft=false --prerelease=false --title "$TAG" --notes-file release_notes.md
-            gh release upload "$TAG" "$ARCHIVE" sha256sums.txt --clobber
+            gh release upload "$TAG" "$ELF" "$ARCHIVE" sha256sums.txt --clobber
           else
-            gh release create "$TAG" "$ARCHIVE" sha256sums.txt \
+            gh release create "$TAG" "$ELF" "$ARCHIVE" sha256sums.txt \
               --target "$GITHUB_SHA" \
               --title "$TAG" \
               --notes-file release_notes.md
