@@ -6,6 +6,7 @@
  * installs the HOST00014 homescreen tile, and exits cleanly.
  */
 
+#include <errno.h>
 #include <microhttpd.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -13,12 +14,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/sysctl.h>
 #include <unistd.h>
 
 #include "tile_config.h"
 #include "http_server.h"
+#include "file_registry.h"
+#include "inflate.h"
 #include "ps5_launcher.h"
 
 static pid_t find_pid(const char *name) {
@@ -66,6 +70,64 @@ extern int sceUserServiceGetForegroundUser(int *);
 __attribute__((used)) volatile const char tile_version_sig[] =
     "PS514TILE_VER:" TILE_FULL_VERSION;
 
+static void stage_offline_pldmgr(void) {
+    char entry_path[128];
+    snprintf(entry_path, sizeof(entry_path), "/app/%s/payloads/pldmgr_v0.6.6.elf", TILE_FULL_VERSION);
+    const FileEntry *entry = file_registry_find(entry_path);
+    if (!entry) {
+        installer_log("[PS5-14XX-TILE] Warning: embedded %s not found.\n", entry_path);
+        return;
+    }
+
+    if (mkdir("/data", 0755) != 0 && errno != EEXIST) {
+        installer_log("[PS5-14XX-TILE] mkdir /data failed: %d\n", errno);
+        return;
+    }
+    if (mkdir("/data/ps5-14xx-autoloader", 0755) != 0 && errno != EEXIST) {
+        installer_log("[PS5-14XX-TILE] mkdir /data/ps5-14xx-autoloader failed: %d\n", errno);
+        return;
+    }
+
+    const unsigned char *buf = entry->data;
+    size_t len = entry->size;
+    unsigned char *decompressed = NULL;
+
+    if (entry->compressed) {
+        decompressed = malloc(entry->orig_size);
+        if (!decompressed) {
+            installer_log("[PS5-14XX-TILE] malloc failed staging offline pldmgr.\n");
+            return;
+        }
+        unsigned long destlen = entry->orig_size;
+        unsigned long srclen = entry->size;
+        if (puff(decompressed, &destlen, entry->data, &srclen) != 0) {
+            free(decompressed);
+            installer_log("[PS5-14XX-TILE] puff failed staging offline pldmgr.\n");
+            return;
+        }
+        buf = decompressed;
+        len = destlen;
+    }
+
+    const char *out_path = "/data/ps5-14xx-autoloader/pldmgr_v0.6.6.elf";
+    FILE *fp = fopen(out_path, "wb");
+    if (!fp) {
+        installer_log("[PS5-14XX-TILE] fopen %s failed: %d\n", out_path, errno);
+        free(decompressed);
+        return;
+    }
+    size_t written = fwrite(buf, 1, len, fp);
+    fclose(fp);
+    free(decompressed);
+
+    if (written == len) {
+        chmod(out_path, 0755);
+        installer_log("[PS5-14XX-TILE] Staged offline %s (%zu bytes).\n", out_path, len);
+    } else {
+        installer_log("[PS5-14XX-TILE] Short write staging %s (%zu/%zu).\n", out_path, written, len);
+    }
+}
+
 int main(void) {
     struct MHD_Daemon *daemon;
     pid_t pid;
@@ -82,6 +144,8 @@ int main(void) {
 
     installer_log("[PS5-14XX-TILE] PS5 14.xx WebKit AutoLoader v%s by Edigax starting on port %d...\n",
                   TILE_FULL_VERSION, TILE_PORT);
+
+    stage_offline_pldmgr();
 
     int err;
     if ((err = sceNetCtlInit()) == 0) {

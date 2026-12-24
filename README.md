@@ -9,7 +9,7 @@
 </p>
 
 > [!WARNING]
-> **Testing Disclaimer (WIP / v1.0.3):** `14.xx` exploitation and the standalone WebKit AutoLoader tile are still early and experimental. Payloads interact directly with low-level PS5 kernel and system services and may cause **system instability, unexpected reboots, or kernel panics**. (*Note: ElNino bundles `elfldr.elf` and `pldmgr_v0.6.6.elf`; `kstuff` is not bundled yet.*)
+> **Testing Disclaimer (WIP / v1.0.4):** `14.xx` exploitation and the standalone WebKit AutoLoader tile are still early and experimental. Payloads interact directly with low-level PS5 kernel and system services and may cause **system instability, unexpected reboots, or kernel panics**. (*Note: ElNino bundles `elfldr.elf` and `pldmgr_v0.6.6.elf`; `kstuff` is not bundled yet.*)
 
 <p align="center">
   <a href="https://edigax.github.io/ps5-14xx-host/"><img src="https://img.shields.io/badge/Live_Host-edigax.github.io%2Fps5--14xx--host-0A63E8?style=flat-square" alt="Live Host" /></a>
@@ -42,11 +42,11 @@
 ### 2. Install PS5 14.xx WebKit AutoLoader (Standalone Tile ELF)
 Once your PS5 is jailbroken and **Payload Manager** (or `elfldr` on port `9021`) is up, install the standalone Home Screen WebKit AutoLoader:
 
-1. Download **`ps5-14xx-webkit-autoloader-v1.0.3.elf`** from [**Releases**](https://github.com/Edigax/ps5-14xx-host/releases/latest).
-2. Send or launch **`ps5-14xx-webkit-autoloader-v1.0.3.elf`** via Payload Manager or `elfldr` (`port 9021`).
-3. Wait for the local installer page (`http://127.0.0.1:18184`) to cache ElNino + Payload Manager (`100%`) and register **`PS5 14.xx WebKit AutoLoader`** (`HOST00014`) on your Home Screen.
+1. Download **`ps5-14xx-webkit-autoloader-v1.0.4.elf`** from [**Releases**](https://github.com/Edigax/ps5-14xx-host/releases/latest).
+2. Send or launch **`ps5-14xx-webkit-autoloader-v1.0.4.elf`** via Payload Manager or `elfldr` (`port 9021`).
+3. Wait for the local installer page (`http://127.0.0.1:18184`) to cache ElNino offline (`100%`), stage `pldmgr_v0.6.6.elf` to `/data/ps5-14xx-autoloader/`, and register **`PS5 14.xx WebKit AutoLoader`** (`HOST00014`) on your Home Screen.
 4. **Reboot once**, disconnect internet, and launch **`PS5 14.xx WebKit AutoLoader`** from **Games** or **Media &rarr; All Apps**.
-5. Choose **Start ElNino + Payload Manager** — after ElNino completes and starts `elfldr`, it automatically sends `pldmgr_v0.6.6.elf` to `127.0.0.1:9021` and opens Payload Manager (`http://127.0.0.1:8084/`). If already jailbroken, use the quick **Open Payload Manager** banner on the tile card.
+5. Choose **Start ElNino + Payload Manager** — after ElNino completes and starts `elfldr`, it navigates directly to `http://127.0.0.1:9021/?uri=...` so `elfldr` spawns `pldmgr_v0.6.6.elf` cleanly outside WebKit memory. If already jailbroken, use the quick **Open Payload Manager** banner on the tile card.
 
 ---
 
@@ -60,7 +60,7 @@ Once your PS5 is jailbroken and **Payload Manager** (or `elfldr` on port `9021`)
 | `src/` | Upstream `BreadJS/elnino` WebKit FontRanges + native kernel exploit runtime |
 | `elfldr.elf` | ELF loader binary executed after kernel exploitation |
 | `payloads/pldmgr_v0.6.6.elf` | Upstream payload manager ELF included alongside the host |
-| `tile/` | Standalone PS5 offline WebKit AutoLoader installer (`ps5-14xx-webkit-autoloader-v1.0.3.elf`) embedding ElNino + `pldmgr_v0.6.6.elf` |
+| `tile/` | Standalone PS5 offline WebKit AutoLoader installer (`ps5-14xx-webkit-autoloader-v1.0.4.elf`) embedding ElNino + `pldmgr_v0.6.6.elf` |
 
 ---
 
