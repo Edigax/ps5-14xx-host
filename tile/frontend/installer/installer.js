@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  var SUPPORTED = ['14.00', '14.10', '14.20', '14.22', '14.23'];
+  var SUPPORTED = ['14.00', '14.10', '14.20', '14.22', '14.23', '14.40'];
   var status = document.getElementById('status');
   var repair = document.getElementById('repair');
   var cache = window.applicationCache;

@@ -1,5 +1,5 @@
 CACHE MANIFEST
-# Version: ps5-14xx-host-v1.0.4
+# Version: ps5-14xx-host-v1.0.5
 
 CACHE:
 index.html
@@ -16,11 +16,13 @@ src/firmware/calibration/14.10.js
 src/firmware/calibration/14.20.js
 src/firmware/calibration/14.22.js
 src/firmware/calibration/14.23.js
+src/firmware/calibration/14.40.js
 src/firmware/offsets/14.00.js
 src/firmware/offsets/14.10.js
 src/firmware/offsets/14.20.js
 src/firmware/offsets/14.22.js
 src/firmware/offsets/14.23.js
+src/firmware/offsets/14.40.js
 src/native/arena.js
 src/native/boot.fast.js
 src/native/boot.js

@@ -25,7 +25,7 @@ atomic_int install_completed = 0;
 atomic_int webkit_data_cleared = 0;
 
 static int is_supported_fw_str(const char *s) {
-    static const char *const supported[] = {"14.00", "14.10", "14.20", "14.22", "14.23"};
+    static const char *const supported[] = {"14.00", "14.10", "14.20", "14.22", "14.23", "14.40"};
     for (size_t i = 0; i < sizeof(supported) / sizeof(supported[0]); i++) {
         if (strncmp(s, supported[i], 5) == 0 && !isalnum((unsigned char)s[5]))
             return 1;

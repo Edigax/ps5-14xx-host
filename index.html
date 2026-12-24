@@ -76,11 +76,11 @@
 <body>
   <header>
     <h1>PS5 14.xx Host</h1>
-    <div class="sub">ElNino WebKit + elfldr + Payload Manager (14.00 &ndash; 14.23)</div>
+    <div class="sub">ElNino WebKit + elfldr + Payload Manager (14.00 &ndash; 14.40)</div>
     <div class="pills">
       <div id="fw-pill" class="pill">Firmware: <b id="current-fw">Unknown</b></div>
       <div id="cache-pill" class="pill">Cache: <b id="cache-state">Checking...</b></div>
-      <div class="pill">Range: <b>14.00 &ndash; 14.23</b></div>
+      <div class="pill">Range: <b>14.00 &ndash; 14.40</b></div>
     </div>
     <div id="notice"></div>
   </header>
@@ -97,7 +97,7 @@
 
   <script>
     (function () {
-      var SUPPORTED = ["14.00", "14.10", "14.20", "14.22", "14.23"];
+      var SUPPORTED = ["14.00", "14.10", "14.20", "14.22", "14.23", "14.40"];
       var m = /PlayStation\s+5[/ ](\d+)\.(\d+)/.exec(navigator.userAgent);
       var fw = m ? (parseInt(m[1], 10) + "." + parseInt(m[2], 16).toString(16).padStart(2, "0")) : "";
       var ok = !!fw && SUPPORTED.indexOf(fw) !== -1;
@@ -105,7 +105,7 @@
       var fwPill = document.getElementById("fw-pill");
       var notice = document.getElementById("notice");
       if (!fw) {
-        notice.textContent = "Firmware not detected — open this page from the PS5 browser (14.00 - 14.23).";
+        notice.textContent = "Firmware not detected — open this page from the PS5 browser (14.00 - 14.40).";
         notice.style.display = "block";
       } else if (!ok) {
         notice.textContent = "Firmware " + fw + " is not supported. Supported: " + SUPPORTED.join(", ") + ".";

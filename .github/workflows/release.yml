@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to publish (e.g. ps5-14xx-host-v1.0.4)'
+        description: 'Release tag to publish (e.g. ps5-14xx-host-v1.0.5)'
         required: true
-        default: 'ps5-14xx-host-v1.0.4'
+        default: 'ps5-14xx-host-v1.0.5'
 
 permissions:
   contents: write
@@ -28,7 +28,7 @@ jobs:
           elif [ -n "${{ github.event.inputs.tag }}" ]; then
             TAG="${{ github.event.inputs.tag }}"
           else
-            TAG="ps5-14xx-host-v1.0.4"
+            TAG="ps5-14xx-host-v1.0.5"
           fi
           VERSION="${TAG#ps5-14xx-host-v}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
@@ -91,7 +91,7 @@ jobs:
 
           ## PS5 14.xx WebKit AutoLoader ${TAG}
 
-          Standalone offline-capable GitHub Pages host and **PS5 14.xx WebKit AutoLoader ELF** for **PS5 14.00 &ndash; 14.23** powered by **ElNino** + **elfldr** + **Payload Manager**.
+          Standalone offline-capable GitHub Pages host and **PS5 14.xx WebKit AutoLoader ELF** for **PS5 14.00 &ndash; 14.40** powered by **ElNino** + **elfldr** + **Payload Manager**.
 
           ### Downloads
           - \`${ELF}\` &mdash; **PS5 14.xx WebKit AutoLoader ELF** (`HOST00014`): caches ElNino + \`elfldr.elf\` + \`pldmgr_v0.6.6.elf\` locally on \`127.0.0.1:18184\` via AppCache, installs the Home Screen tile, and automatically boots Payload Manager after jailbreak *(no \`kstuff\` ELF bundled yet)*
