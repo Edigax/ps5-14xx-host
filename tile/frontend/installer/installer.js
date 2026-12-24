@@ -92,7 +92,7 @@
     installing = true;
     setProgress(100);
     status.textContent = 'Installing PS5 14.xx Host tile...';
-    detail.textContent = 'Offline cache verified. Registering EX1400001 on Home Screen...';
+    detail.textContent = 'Offline cache verified. Registering HOST00014 on Home Screen...';
     fetch('/app/' + version + '/__complete__')
       .then(function (response) { return response.text(); })
       .then(function (marker) {
@@ -105,7 +105,7 @@
         status.textContent = 'Installed successfully';
         status.className = 'success';
         progress.className = 'success';
-        detail.textContent = 'Reboot once, then open PS5 14.xx Host directly from your Home Screen.';
+        detail.textContent = 'Reboot once, then open PS5 14.xx Host from Games or Media > All Apps.';
       })
       .catch(function (error) { fail(error.message); });
   }

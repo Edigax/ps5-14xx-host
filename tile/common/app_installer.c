@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "app_installer.h"
 #include "installer_support.h"
@@ -82,6 +83,7 @@ static int install_app(const char *title_id, const char *dir) {
       0;
   const char *nid = "Wudg3Xe3heE";
   uint32_t handle;
+  int rc = -1;
 
   if (!kernel_dynlib_handle(-1, "libSceAppInstUtil.sprx", &handle)) {
     sceAppInstUtilAppInstallTitleDir =
@@ -89,10 +91,19 @@ static int install_app(const char *title_id, const char *dir) {
   }
 
   if (sceAppInstUtilAppInstallTitleDir) {
-    return sceAppInstUtilAppInstallTitleDir(title_id, dir, 0);
+    rc = sceAppInstUtilAppInstallTitleDir(title_id, dir, 0);
+    installer_log(INSTALLER_LOG_PREFIX " AppInstallTitleDir(%s) rc=0x%08X\n",
+                  title_id, rc);
+    if (rc == 0) {
+      return 0;
+    }
+  } else {
+    installer_log(INSTALLER_LOG_PREFIX " AppInstallTitleDir NID unresolved; trying AppInstallAll\n");
   }
 
-  return sceAppInstUtilAppInstallAll(0);
+  rc = sceAppInstUtilAppInstallAll(0);
+  installer_log(INSTALLER_LOG_PREFIX " AppInstallAll rc=0x%08X\n", rc);
+  return rc;
 }
 
 static int needs_update(const char *path, const uint8_t *expected_data,
@@ -187,6 +198,17 @@ int installer_install_app_if_needed(void) {
     sceAppInstUtilTerminate();
     return -1;
   }
+
+  chmod(base_dir, 0755);
+  chmod(sce_sys_dir, 0755);
+  chmod(param_path, 0644);
+  chmod(icon_path, 0644);
+
+  /* Remove any earlier EX1400001 test folder whose ID lacked 4-letter prefix. */
+  unlink("/user/app/EX1400001/sce_sys/param.json");
+  unlink("/user/app/EX1400001/sce_sys/icon0.png");
+  rmdir("/user/app/EX1400001/sce_sys");
+  rmdir("/user/app/EX1400001");
 
   if ((err = install_app(title_id, "/user/app/"))) {
     installer_log(INSTALLER_LOG_PREFIX " install_app: error 0x%08X\n", err);

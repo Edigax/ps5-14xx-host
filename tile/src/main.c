@@ -3,7 +3,7 @@
  *
  * Native PS5 ELF that starts a temporary HTTP server on 127.0.0.1:18184,
  * launches the PS5 browser to AppCache the full ps5-14xx-host web app locally,
- * installs the EX1400001 homescreen tile, and exits cleanly.
+ * installs the HOST00014 homescreen tile, and exits cleanly.
  */
 
 #include <microhttpd.h>

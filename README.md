@@ -38,10 +38,10 @@
 ### 2. Test the Offline Home Tile ELF (Experimental)
 Once your PS5 is jailbroken and **Payload Manager** (or `elfldr` on port `9021`) is up, help test the standalone Home Screen shortcut installer:
 
-1. Download **`ps5-14xx-tile-v1.0.0.elf`** from [**Releases**](https://github.com/Edigax/ps5-14xx-host/releases/latest).
-2. Send or launch **`ps5-14xx-tile-v1.0.0.elf`** via Payload Manager or `elfldr` (`port 9021`).
-3. Wait for the local installer page (`http://127.0.0.1:18184`) to cache all offline host files (`100%`) and install **`PS5 14.xx Host`** (`EX1400001`) on your Home Screen.
-4. **Reboot once**, disconnect internet, and try launching **`PS5 14.xx Host`** directly from your PS5 Home Screen without opening User's Guide.
+1. Download **`ps5-14xx-tile-v1.0.1.elf`** from [**Releases**](https://github.com/Edigax/ps5-14xx-host/releases/latest).
+2. Send or launch **`ps5-14xx-tile-v1.0.1.elf`** via Payload Manager or `elfldr` (`port 9021`).
+3. Wait for the local installer page (`http://127.0.0.1:18184`) to cache all offline host files (`100%`) and install **`PS5 14.xx Host`** (`HOST00014`) on your Home Screen.
+4. **Reboot once**, disconnect internet, and look under **Media &rarr; All Apps** (or **Games**) to test launching **`PS5 14.xx Host`** completely offline without User's Guide.
 5. **Please report results:** Let us know in [**Issues**](https://github.com/Edigax/ps5-14xx-host/issues) whether the offline tile installs and launches cleanly on your `14.xx` firmware (or paste any error logs). Once confirmed stable, automatic tile installation will be integrated directly into the host flow.
 
 ---
@@ -56,7 +56,7 @@ Once your PS5 is jailbroken and **Payload Manager** (or `elfldr` on port `9021`)
 | `src/` | Upstream `BreadJS/elnino` WebKit FontRanges + native kernel exploit runtime |
 | `elfldr.elf` | ELF loader binary executed after kernel exploitation |
 | `payloads/pldmgr_v0.6.6.elf` | Upstream payload manager ELF included alongside the host |
-| `tile/` | Native PS5 offline Home Screen tile installer (`ps5-14xx-tile-v1.0.0.elf`) embedding the host AppCache bundle |
+| `tile/` | Native PS5 offline Home Screen tile installer (`ps5-14xx-tile-v1.0.1.elf`) embedding the host AppCache bundle |
 
 ---
 

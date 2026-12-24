@@ -1,6 +1,6 @@
 /*
  * HTTP Server - serves embedded ps5-14xx-host offline files + AppCache
- * manifest and installs EX1400001 once AppCache finishes.
+ * manifest and installs HOST00014 once AppCache finishes.
  */
 
 #include <ctype.h>
@@ -87,7 +87,7 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
     if (strcmp(url, ROUTE_INSTALL) == 0) {
         int err = installer_install_app_if_needed();
         if (err == 0) {
-            installer_log("[PS5-14XX-TILE] Homescreen tile EX1400001 installed. Stopping server...\n");
+            installer_log("[PS5-14XX-TILE] Homescreen tile HOST00014 installed. Stopping server...\n");
             resp = MHD_create_response_from_buffer(2, (void *)"OK", MHD_RESPMEM_PERSISTENT);
             MHD_add_response_header(resp, "Content-Type", "text/plain");
             atomic_store(&install_completed, 1);
