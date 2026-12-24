@@ -16,7 +16,7 @@
 
 <p align="center">
   <b>Host UI/UX Preview</b><br>
-  <img src="./.github/media/preview.png" width="760" alt="PS5 14.xx Host UI Preview" />
+  <img src="./.github/media/preview.gif" width="760" alt="PS5 14.xx Host UI Preview" />
 </p>
 
 ## Live Host
