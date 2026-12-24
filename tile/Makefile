@@ -14,7 +14,7 @@ LDFLAGS := -Wl,--gc-sections
 LIBS := "$(TARGET)/lib/libmicrohttpd.a" "-L$(TARGET)/lib" -lpthread \
         -lSceNetCtl -lSceUserService -lSceSystemService -lSceAppInstUtil
 
-ELF := ps5-14xx-tile-v$(VERSION).elf
+ELF := ps5-14xx-webkit-autoloader-v$(VERSION).elf
 
 all: $(ELF)
 

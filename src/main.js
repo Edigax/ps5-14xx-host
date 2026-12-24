@@ -73,12 +73,129 @@ function load_script(src) {
 }
 //#endregion
 
+const AUTO_PLDMGR = /(?:\?|&)auto=pldmgr\b/.test(window.location.search);
+const PLDMGR_PATH = 'payloads/pldmgr_v0.6.6.elf';
+const ELFLDR_PORT = 9021;
+const PLDMGR_UI_URL = 'http://127.0.0.1:8084/';
+
+function configure_navigation_links() {
+  try {
+    const inTile = window.location.pathname.indexOf('/app/') === 0;
+    const backHref = inTile ? '/app/index.html' : 'index.html';
+    const restartBack = document.getElementById('restart-back-btn');
+    if (restartBack) restartBack.href = backHref;
+    if (AUTO_PLDMGR) {
+      const topBack = document.querySelector('.top-actions .back-btn');
+      if (topBack) topBack.href = backHref;
+    }
+  } catch (ignore) {}
+}
+
+function send_elf_chunked(ipAddress, port, bytes) {
+  const parts = String(ipAddress).split('.');
+  if (parts.length !== 4) throw new Error('Invalid IPv4: ' + ipAddress);
+  const octets = parts.map((p) => Number(p));
+  const CHUNK_SIZE = 0x4000;
+
+  const mark = arena_mark();
+  try {
+    const sockaddr = malloc(16);
+    write64(sockaddr, 0);
+    write64(sockaddr + 8, 0);
+    write8(sockaddr, 16);
+    write8(sockaddr + 1, AF_INET);
+    write16(sockaddr + 2, ((port & 0xff) << 8) | ((port >> 8) & 0xff));
+    write32(sockaddr + 4, (octets[0] | (octets[1] << 8) | (octets[2] << 16) | (octets[3] << 24)) >>> 0);
+
+    const chunkBuf = malloc(CHUNK_SIZE);
+    const fd = native_syscall(SYSCALL.socket, [AF_INET, SOCK_STREAM, 0]);
+    if (fd < 0n) throw new Error('socket failed: ' + to_hex(fd));
+
+    try {
+      const enable = malloc(4);
+      write32(enable, 1);
+      native_syscall(SYSCALL.setsockopt, [fd, SOL_SOCKET, SO_NOSIGPIPE, enable, 4]);
+
+      const conn = native_syscall(SYSCALL.connect, [fd, sockaddr, 16]);
+      if (conn < 0n) throw new Error('connect failed: ' + to_hex(conn));
+
+      let offset = 0;
+      while (offset < bytes.length) {
+        const len = Math.min(CHUNK_SIZE, bytes.length - offset);
+        write_buffer(chunkBuf, bytes.subarray(offset, offset + len));
+        let sentChunk = 0;
+        while (sentChunk < len) {
+          const w = native_syscall(SYSCALL.write, [fd, chunkBuf + sentChunk, len - sentChunk]);
+          if (w <= 0n) throw new Error('write failed: ' + to_hex(w));
+          sentChunk += Number(w);
+        }
+        offset += len;
+      }
+    } finally {
+      native_syscall(SYSCALL.close, [fd]);
+    }
+  } finally {
+    arena_release(mark);
+  }
+}
+
+async function handoff_payload_manager() {
+  const url = (CHAIN_BASE && PLDMGR_PATH.indexOf('://') === -1) ? (CHAIN_BASE + PLDMGR_PATH) : PLDMGR_PATH;
+  logger.info('Fetching ' + PLDMGR_PATH + '...');
+  const resp = await fetch(url);
+  if (!resp.ok) throw new Error('Failed to fetch ' + PLDMGR_PATH + ' (' + resp.status + ')');
+  const raw = new Uint8Array(await resp.arrayBuffer());
+  if (raw.length < 0x1000 || raw[0] !== 0x7f || raw[1] !== 0x45 || raw[2] !== 0x4c || raw[3] !== 0x46) {
+    throw new Error('Invalid ELF header in ' + PLDMGR_PATH);
+  }
+
+  let sent = false;
+  let lastErr = null;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    try {
+      await new Promise((r) => setTimeout(r, attempt === 0 ? 450 : 350));
+      send_elf_chunked('127.0.0.1', ELFLDR_PORT, raw);
+      sent = true;
+      break;
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  if (!sent) throw lastErr || new Error('Failed to reach elfldr on port ' + ELFLDR_PORT);
+
+  logger.info('Payload Manager sent to 127.0.0.1:' + ELFLDR_PORT + ' (' + raw.length + ' bytes).');
+  const el = document.getElementById('success-banner');
+  for (let sec = 3; sec >= 1; sec--) {
+    if (el) {
+      el.innerHTML = '<strong>Jailbreak complete!</strong> Loading Payload Manager in ' + sec + '...';
+      el.hidden = false;
+    }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  window.location.replace(PLDMGR_UI_URL);
+}
+
 //#region Bootstrap
 async function main() {
+  configure_navigation_links();
   await load_script('src/core.js');
   logger.init();
 
   version.init();
+
+  if (AUTO_PLDMGR) {
+    try {
+      const probe = await Promise.race([
+        fetch(PLDMGR_UI_URL, { mode: 'no-cors' }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 800)),
+      ]);
+      if (probe) {
+        logger.info('Payload Manager already active on :8084 — opening UI...');
+        window.location.replace(PLDMGR_UI_URL);
+        return;
+      }
+    } catch (ignoreNotRunning) {}
+  }
 
   await load_script('src/firmware/supported.js');
 
@@ -135,6 +252,10 @@ async function main() {
 
   show_success();
   logger.info(`pid = ${result.verdict}`);
+
+  if (AUTO_PLDMGR) {
+    await handoff_payload_manager();
+  }
 }
 //#endregion
 

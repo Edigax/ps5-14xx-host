@@ -1,6 +1,5 @@
 .DS_Store
 tile/build/
-tile/assets/icon0.png
 tile/frontend/installer/logo.svg
 tile/include/tile_version.h
 tile/include/file_registry.h

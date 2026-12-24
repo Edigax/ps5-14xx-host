@@ -183,7 +183,13 @@ html, body {
   background: rgba(255, 123, 123, .12);
   border: 1px solid rgba(255, 123, 123, .36);
   color: #fecaca;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
 }
+[hidden] { display: none !important; }
 </style>
 </head>
 <body>
@@ -263,9 +269,10 @@ html, body {
     </section>
 
     <p id="success-banner" class="banner success-banner" role="status" hidden></p>
-    <p id="restart-banner" class="banner restart-banner" role="alert" hidden>
-      &#9888; Something failed &mdash; please <strong>restart your PS5</strong> and reload this page to try again.
-    </p>
+    <div id="restart-banner" class="banner restart-banner" role="alert" hidden>
+      <span>&#9888; Something failed &mdash; please <strong>restart your PS5</strong> and reload this page to try again.</span>
+      <a class="back-btn" id="restart-back-btn" href="index.html">&lsaquo; Back to Start</a>
+    </div>
   </main>
 
   <script>

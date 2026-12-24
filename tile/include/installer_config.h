@@ -3,7 +3,7 @@
 #include "tile_config.h"
 
 /* Settings consumed by installer common helpers (tile/common/app_installer.c). */
-#define INSTALLER_APP_NAME "PS5 14.xx Host"
+#define INSTALLER_APP_NAME "PS5 14.xx WebKit AutoLoader"
 #define INSTALLER_TITLE_ID TILE_TITLE_ID
 #define INSTALLER_LOG_PREFIX "[PS5-14XX-TILE]"
 #define INSTALLER_PARAM_JSON "assets/param.json"

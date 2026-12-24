@@ -10,6 +10,7 @@
   var version = (document.body && document.body.getAttribute('data-version')) || '';
   var progress = document.getElementById('progress');
   var percent = document.getElementById('percent');
+  var percentText = document.getElementById('percentText');
   var cacheReady = false;
   var detail = document.getElementById('detail');
   var progressBar = document.getElementById('progressBar');
@@ -25,6 +26,7 @@
     progressBar.style.webkitTransform = 'scaleX(' + value / 100 + ')';
     progressBar.style.transform = 'scaleX(' + value / 100 + ')';
     percent.textContent = value + '%';
+    if (percentText) percentText.textContent = value + '%';
   }
 
   function appendLog(message) {
@@ -91,7 +93,7 @@
     cacheReady = true;
     installing = true;
     setProgress(100);
-    status.textContent = 'Installing PS5 14.xx Host tile...';
+    status.textContent = 'Installing PS5 14.xx WebKit AutoLoader...';
     detail.textContent = 'Offline cache verified. Registering HOST00014 on Home Screen...';
     fetch('/app/' + version + '/__complete__')
       .then(function (response) { return response.text(); })
@@ -105,7 +107,7 @@
         status.textContent = 'Installed successfully';
         status.className = 'success';
         progress.className = 'success';
-        detail.textContent = 'Reboot once, then open PS5 14.xx Host from Games or Media > All Apps.';
+        detail.textContent = 'Reboot once, then open PS5 14.xx WebKit AutoLoader from Games or Media > All Apps.';
       })
       .catch(function (error) { fail(error.message); });
   }
@@ -160,6 +162,7 @@
       progressBar.style.webkitTransform = 'scaleX(1)';
       progressBar.style.transform = 'scaleX(1)';
       percent.textContent = 'Downloading...';
+      if (percentText) percentText.textContent = '...';
     }
   });
   cache.addEventListener('cached', function () { downloading = false; install(); });

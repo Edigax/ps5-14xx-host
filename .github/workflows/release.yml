@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to publish (e.g. ps5-14xx-host-v1.0.1)'
+        description: 'Release tag to publish (e.g. ps5-14xx-host-v1.0.2)'
         required: true
-        default: 'ps5-14xx-host-v1.0.1'
+        default: 'ps5-14xx-host-v1.0.2'
 
 permissions:
   contents: write
@@ -28,7 +28,7 @@ jobs:
           elif [ -n "${{ github.event.inputs.tag }}" ]; then
             TAG="${{ github.event.inputs.tag }}"
           else
-            TAG="ps5-14xx-host-v1.0.1"
+            TAG="ps5-14xx-host-v1.0.2"
           fi
           VERSION="${TAG#ps5-14xx-host-v}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
@@ -62,12 +62,12 @@ jobs:
       - name: Build static libmicrohttpd for PS5 SDK
         run: bash tile/tools/build_deps.sh
 
-      - name: Build offline tile ELF
+      - name: Build WebKit AutoLoader ELF
         id: pkg
         run: |
           VERSION="${{ steps.meta.outputs.version }}"
           TAG="${{ steps.meta.outputs.tag }}"
-          ELF="ps5-14xx-tile-v${VERSION}.elf"
+          ELF="ps5-14xx-webkit-autoloader-v${VERSION}.elf"
 
           make -C tile clean all VERSION="${VERSION}"
           cp "tile/${ELF}" "./${ELF}"
@@ -89,12 +89,12 @@ jobs:
           cat <<EOF > release_notes.md
           > **Testing Disclaimer:** Please test carefully before relying on new builds on your console. \`14.xx\` exploitation is still experimental and may cause **system instability, unexpected reboots, or kernel panics**.
 
-          ## PS5 14.xx Host ${TAG}
+          ## PS5 14.xx WebKit AutoLoader ${TAG}
 
-          Offline-capable GitHub Pages host and experimental **Home Screen Offline Tile Installer ELF** for **PS5 14.00 &ndash; 14.23** powered by **ElNino**.
+          Standalone offline-capable GitHub Pages host and **PS5 14.xx WebKit AutoLoader ELF** for **PS5 14.00 &ndash; 14.23** powered by **ElNino** + **elfldr** + **Payload Manager**.
 
           ### Downloads
-          - \`${ELF}\` &mdash; **Experimental Offline Tile Installer ELF** (`HOST00014`): caches `ps5-14xx-host` locally on `127.0.0.1:18184` and installs a Home Screen tile under **Media &rarr; All Apps** so you can launch without User's Guide (please test after jailbreak + Payload Manager and report results in [Issues](https://github.com/Edigax/ps5-14xx-host/issues))
+          - \`${ELF}\` &mdash; **PS5 14.xx WebKit AutoLoader ELF** (`HOST00014`): caches ElNino + \`elfldr.elf\` + \`pldmgr_v0.6.6.elf\` locally on \`127.0.0.1:18184\` via AppCache, installs the Home Screen tile, and automatically boots Payload Manager after jailbreak *(no \`kstuff\` ELF bundled yet)*
           - \`sha256sums.txt\` &mdash; SHA-256 checksum
 
           - **Live Host:** <https://edigax.github.io/ps5-14xx-host/>

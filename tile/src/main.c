@@ -80,7 +80,7 @@ int main(void) {
         sleep(1);
     }
 
-    installer_log("[PS5-14XX-TILE] PS5 14.xx Host Tile Installer v%s by Edigax starting on port %d...\n",
+    installer_log("[PS5-14XX-TILE] PS5 14.xx WebKit AutoLoader v%s by Edigax starting on port %d...\n",
                   TILE_FULL_VERSION, TILE_PORT);
 
     int err;
@@ -109,7 +109,7 @@ int main(void) {
 
     if (NULL == daemon) {
         installer_log("[PS5-14XX-TILE] Failed to start HTTP daemon!\n");
-        installer_notify("PS5 14.xx Host Tile: Error\nHTTP server failed to start");
+        installer_notify("PS5 14.xx WebKit AutoLoader: Error\nHTTP server failed to start");
         return 1;
     }
 
@@ -151,7 +151,7 @@ int main(void) {
     }
 
     if (atomic_load(&install_completed)) {
-        installer_notify("PS5 14.xx Host Tile v%s by Edigax\nInstalled! Reboot once & test from Home.", TILE_FULL_VERSION);
+        installer_notify("PS5 14.xx WebKit AutoLoader v%s by Edigax\nInstalled! Reboot once & launch from Home.", TILE_FULL_VERSION);
     }
     installer_log_wakeup();
     usleep(500000);
