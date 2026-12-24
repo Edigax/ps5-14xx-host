@@ -3,255 +3,138 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PS5 14.xx WebKit AutoLoader v[[VERSION_PLACEHOLDER]] by Edigax</title>
+  <title>PS5 14.xx WebKit AutoLoader v[[VERSION_PLACEHOLDER]]</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body { height: 100%; }
     body {
-      font-family: -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif;
-      background:
-        radial-gradient(circle at 50% 0%, rgba(37, 99, 235, 0.20), transparent 60%),
-        linear-gradient(180deg, #0f172a 0%, #070d19 100%);
-      color: #e6eefb;
-      display: -webkit-box;
+      font-family: Arial, Helvetica, sans-serif;
+      background: #041016;
+      color: #e2ecff;
       display: -webkit-flex;
       display: flex;
-      -webkit-box-align: center;
       -webkit-align-items: center;
       align-items: center;
-      -webkit-box-pack: center;
       -webkit-justify-content: center;
       justify-content: center;
-      padding: 24px;
+      padding: 20px;
     }
     main {
-      position: relative;
       width: 100%;
-      max-width: 520px;
-      background: rgba(11, 18, 34, 0.96);
-      border: 1px solid rgba(56, 189, 248, 0.26);
-      border-radius: 18px;
-      padding: 28px 26px 24px;
-      overflow: hidden;
-      box-shadow: 0 22px 48px rgba(0, 0, 0, 0.52);
+      max-width: 480px;
+      background: #07182b;
+      border: 1px solid #155dfc;
+      border-radius: 8px;
+      padding: 22px 22px 18px;
     }
-    main::before {
-      content: "";
-      position: absolute;
-      top: 0; left: 0; right: 0;
-      height: 4px;
-      background: linear-gradient(90deg, #2563eb, #38bdf8, #22c55e);
-    }
-    .kickerRow {
-      display: -webkit-box;
+    .top {
       display: -webkit-flex;
       display: flex;
-      -webkit-box-align: center;
-      -webkit-align-items: center;
-      align-items: center;
-      -webkit-box-pack: justify;
       -webkit-justify-content: space-between;
       justify-content: space-between;
-      margin-bottom: 16px;
+      -webkit-align-items: center;
+      align-items: center;
+      margin-bottom: 14px;
     }
     .kicker {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 12px;
+      font-size: 11.5px;
       font-weight: 700;
-      letter-spacing: 0.08em;
-      color: #86efac;
-      background: rgba(34, 197, 94, 0.12);
-      border: 1px solid rgba(34, 197, 94, 0.34);
-      padding: 5px 11px;
-      border-radius: 999px;
-    }
-    .kicker .dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: #22c55e;
-      box-shadow: 0 0 8px #22c55e;
+      color: #34d399;
+      background: #06281e;
+      border: 1px solid #10b981;
+      padding: 4px 10px;
+      border-radius: 5px;
     }
     .fwChip {
-      font-size: 12px;
+      font-size: 11.5px;
       font-weight: 700;
-      color: #bae6fd;
-      background: rgba(56, 189, 248, 0.12);
-      border: 1px solid rgba(56, 189, 248, 0.32);
-      padding: 5px 11px;
-      border-radius: 999px;
+      color: #93c5fd;
+      background: #020b14;
+      border: 1px solid #155dfc;
+      padding: 4px 10px;
+      border-radius: 5px;
     }
-    .fwChip.bad {
-      color: #fecaca;
-      background: rgba(239, 68, 68, 0.14);
-      border-color: rgba(248, 113, 113, 0.45);
-    }
-    h1 {
-      font-size: 25px;
-      font-weight: 800;
-      letter-spacing: -0.02em;
-      color: #f8fafc;
-      line-height: 1.15;
-    }
-    .sub {
-      margin-top: 8px;
-      font-size: 14px;
-      color: #94a3b8;
-      line-height: 1.48;
-    }
-    .meta {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 9px;
-      margin: 18px 0;
-    }
-    .metaBox {
-      background: rgba(4, 10, 22, 0.8);
-      border: 1px solid rgba(148, 163, 184, 0.16);
-      border-radius: 10px;
-      padding: 10px 11px;
-    }
-    .metaBox .lbl {
-      font-size: 10.5px;
-      color: #64748b;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-    }
-    .metaBox .val {
-      font-size: 13px;
-      color: #e2e8f0;
-      font-weight: 700;
-      margin-top: 3px;
-    }
+    .fwChip.bad { background: #280a10; border-color: #ef4444; color: #f87171; }
+    h1 { font-size: 22px; font-weight: 700; color: #f0f7ff; }
+    .sub { margin-top: 6px; font-size: 13px; color: #94a3b8; line-height: 1.45; margin-bottom: 16px; }
     .btnPrimary {
       display: block;
       width: 100%;
-      padding: 15px 16px;
-      border-radius: 12px;
-      border: 1.5px solid rgba(34, 197, 94, 0.72);
-      background: linear-gradient(135deg, rgba(22, 163, 74, 0.28), rgba(37, 99, 235, 0.26));
-      color: #f0fdf4;
-      font-size: 15.5px;
+      padding: 14px;
+      border-radius: 6px;
+      background: #10b981;
+      border: 1px solid #34d399;
+      color: #041016;
+      font-size: 15px;
       font-weight: 700;
       text-align: center;
       text-decoration: none;
-      cursor: pointer;
-      margin-bottom: 10px;
+      margin-bottom: 8px;
     }
-    .btnPrimary:focus, .btnPrimary:hover {
-      outline: none;
-      border-color: #4ade80;
-      background: linear-gradient(135deg, rgba(22, 163, 74, 0.38), rgba(37, 99, 235, 0.36));
-    }
+    .btnPrimary:focus, .btnPrimary:hover { background: #34d399; outline: none; }
     .btnSecondary {
       display: block;
       width: 100%;
-      padding: 11px 14px;
-      border-radius: 10px;
-      border: 1px solid rgba(56, 189, 248, 0.26);
-      background: rgba(15, 23, 42, 0.75);
-      color: #cbd5e1;
-      font-size: 13.5px;
-      font-weight: 600;
+      padding: 10px;
+      border-radius: 6px;
+      background: #041016;
+      border: 1px solid #155dfc;
+      color: #e2ecff;
+      font-size: 13px;
+      font-weight: 700;
       text-align: center;
       text-decoration: none;
     }
-    .btnSecondary:focus, .btnSecondary:hover {
-      outline: none;
-      border-color: #38bdf8;
-      color: #fff;
-    }
+    .btnSecondary:focus, .btnSecondary:hover { background: #0b223d; outline: none; }
     #alreadyJb {
-      margin-top: 14px;
-      background: rgba(15, 23, 42, 0.92);
-      border: 1px solid rgba(56, 189, 248, 0.32);
-      border-radius: 12px;
-      padding: 12px 14px;
-      display: -webkit-box;
+      margin-top: 12px;
+      background: #020b14;
+      border: 1px solid #10b981;
+      border-radius: 6px;
+      padding: 9px 12px;
       display: -webkit-flex;
       display: flex;
-      -webkit-box-align: center;
       -webkit-align-items: center;
       align-items: center;
-      -webkit-box-pack: justify;
       -webkit-justify-content: space-between;
       justify-content: space-between;
-      gap: 10px;
-    }
-    #alreadyJb .txt {
-      font-size: 12.5px;
-      color: #bae6fd;
-      line-height: 1.35;
+      gap: 8px;
+      font-size: 12px;
+      color: #34d399;
     }
     #alreadyJb a {
-      padding: 7px 12px;
-      border-radius: 8px;
-      background: rgba(34, 197, 94, 0.2);
-      border: 1px solid rgba(34, 197, 94, 0.55);
-      color: #86efac;
-      font-size: 12px;
+      padding: 5px 10px;
+      border-radius: 4px;
+      background: #06281e;
+      border: 1px solid #10b981;
+      color: #34d399;
       font-weight: 700;
       text-decoration: none;
       white-space: nowrap;
     }
-    #status {
-      margin-top: 12px;
-      font-size: 12.5px;
-      color: #f87171;
-      text-align: center;
-    }
-    .credits {
-      margin-top: 16px;
-      text-align: center;
-      font-size: 11.5px;
-      color: #64748b;
-      line-height: 1.4;
-    }
+    #status { margin-top: 10px; font-size: 12px; color: #f87171; text-align: center; }
+    .credits { margin-top: 14px; text-align: center; font-size: 11px; color: #64748b; }
     [hidden] { display: none !important; }
   </style>
 </head>
 <body>
   <main>
-    <div class="kickerRow">
-      <span class="kicker"><span class="dot"></span> READY &bull; OFFLINE</span>
+    <div class="top">
+      <span class="kicker">READY &bull; OFFLINE</span>
       <span class="fwChip" id="fwChip">PS5 14.xx</span>
     </div>
-
     <h1>ELNINO + PAYLOAD MANAGER</h1>
-    <p class="sub">
-      One-click standalone jailbreak for PS5 14.xx. Runs ElNino, boots <code>elfldr</code>, and opens Payload Manager automatically.
-    </p>
-
-    <div class="meta">
-      <div class="metaBox">
-        <div class="lbl">Exploit</div>
-        <div class="val">ElNino 14.xx</div>
-      </div>
-      <div class="metaBox">
-        <div class="lbl">Loader</div>
-        <div class="val">elfldr v0.28</div>
-      </div>
-      <div class="metaBox">
-        <div class="lbl">Auto UI</div>
-        <div class="val">pldmgr 0.6.6</div>
-      </div>
-    </div>
+    <p class="sub">Minimal offline launcher. Runs ElNino, starts elfldr, and loads Payload Manager.</p>
 
     <a class="btnPrimary" id="autoButton" href="#">Start ElNino + Payload Manager &rsaquo;</a>
-    <a class="btnSecondary" id="menuButton" href="#">Open Full PS5 14.xx Host Menu</a>
+    <a class="btnSecondary" id="menuButton" href="#">Open Minimal Host Page</a>
 
     <div id="alreadyJb" hidden>
-      <div class="txt"><strong>Already jailbroken:</strong> Payload Manager is active on port 8084.</div>
+      <span>Already jailbroken (:8084 active)</span>
       <a href="http://127.0.0.1:8084/">Open Payload Manager</a>
     </div>
-
     <p id="status" hidden></p>
-
-    <div class="credits">
-      PS5 14.xx WebKit AutoLoader v[[VERSION_PLACEHOLDER]] by Edigax &bull; ElNino by BreadJS &bull; pldmgr by itsPLK &bull; Style by amrly02
-    </div>
+    <div class="credits">PS5 14.xx WebKit AutoLoader v[[VERSION_PLACEHOLDER]] by Edigax</div>
   </main>
 
   <script>
@@ -260,56 +143,49 @@
       var version = '[[VERSION_PLACEHOLDER]]';
       var base = '/app/[[APP_DIR_PLACEHOLDER]]/';
       var fwChip = document.getElementById('fwChip');
-      var autoButton = document.getElementById('autoButton');
-      var menuButton = document.getElementById('menuButton');
+      var autoBtn = document.getElementById('autoButton');
+      var menuBtn = document.getElementById('menuButton');
       var statusEl = document.getElementById('status');
       var alreadyJb = document.getElementById('alreadyJb');
 
-      var match = /PlayStation 5\/(\d+)\.(\d+)/.exec(navigator.userAgent);
+      var m = /PlayStation 5\/(\d+)\.(\d+)/.exec(navigator.userAgent);
       var params = typeof location !== 'undefined' && location.search ? new URLSearchParams(location.search) : null;
       var fwArg = params ? params.get('fw') : null;
-      var fw = '';
-      if (match) {
-        fw = parseInt(match[1], 10) + '.' + parseInt(match[2], 16).toString(16).padStart(2, '0');
-      } else if (fwArg) {
-        fw = fwArg;
-      }
+      var fw = m ? (parseInt(m[1], 10) + '.' + parseInt(m[2], 16).toString(16).padStart(2, '0')) : (fwArg || '');
 
       if (fw) {
         fwChip.textContent = 'PS5 ' + fw;
         if (SUPPORTED.indexOf(fw) === -1) {
           fwChip.className = 'fwChip bad';
-          statusEl.textContent = 'Unsupported firmware ' + fw + '. Supported: ' + SUPPORTED.join(', ') + '.';
+          statusEl.textContent = 'Unsupported firmware ' + fw + '.';
           statusEl.hidden = false;
-          autoButton.style.pointerEvents = 'none';
-          autoButton.style.opacity = '0.45';
-          menuButton.style.pointerEvents = 'none';
-          menuButton.style.opacity = '0.45';
+          autoBtn.style.pointerEvents = 'none';
+          autoBtn.style.opacity = '0.45';
+          menuBtn.style.pointerEvents = 'none';
+          menuBtn.style.opacity = '0.45';
           return;
         }
       }
 
-      autoButton.href = base + 'elnino.html?auto=pldmgr';
-      menuButton.href = base + 'index.html';
+      autoBtn.href = base + 'elnino.html?auto=pldmgr';
+      menuBtn.href = base + 'index.html';
 
       fetch(base + '__complete__').then(function (r) { return r.text(); }).then(function (marker) {
-        if (marker.trim() !== version) throw new Error('Cache incomplete');
-        autoButton.focus();
+        if (marker.trim() !== version) throw new Error('incomplete');
+        autoBtn.focus();
       }).catch(function () {
-        statusEl.textContent = 'Offline cache incomplete. Re-run ps5-14xx-webkit-autoloader-v' + version + '.elf.';
+        statusEl.textContent = 'Cache incomplete. Re-run ps5-14xx-webkit-autoloader-v' + version + '.elf.';
         statusEl.hidden = false;
       });
 
-      // Probe whether Payload Manager web UI is already running locally.
       try {
-        var timer = setTimeout(function () { }, 1200);
-        fetch('http://127.0.0.1:8084/', { mode: 'no-cors' }).then(function () {
-          clearTimeout(timer);
+        Promise.race([
+          fetch('http://127.0.0.1:8084/', { mode: 'no-cors' }),
+          new Promise(function (_, reject) { setTimeout(reject, 800); })
+        ]).then(function () {
           alreadyJb.hidden = false;
-        }).catch(function () {
-          clearTimeout(timer);
-        });
-      } catch (ignoreProbe) {}
+        }).catch(function () {});
+      } catch (ignore) {}
     })();
   </script>
 </body>

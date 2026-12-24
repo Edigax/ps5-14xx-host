@@ -8,45 +8,24 @@
 </head>
 <body data-version="[[VERSION_PLACEHOLDER]]">
   <main>
-    <div class="brandRow">
+    <div class="logoWrap">
       <img class="logo" src="/logo.svg" alt="PS5 14.xx WebKit AutoLoader" />
-      <div class="brandText">
-        <h1>PS5 14.xx WebKit AutoLoader</h1>
-        <div class="subtitle">Offline AppCache + Home Tile Setup &bull; 14.00 &ndash; 14.23</div>
-      </div>
     </div>
-
+    <h1>PS5 14.xx WebKit AutoLoader</h1>
+    <div class="subtitle">Offline AppCache &bull; PS5 14.00 &ndash; 14.23</div>
     <p id="status">Installing WebKit Cache...</p>
-    <p id="detail">Caching ElNino &amp; Payload Manager offline so the PS5 14.xx tile launches without USB, PC, or network.</p>
+    <p id="detail">Keep this page open until tile HOST00014 installs.</p>
 
-    <div class="progressWrap">
-      <div class="progressMeta">
-        <span>Downloading &amp; caching offline bundle</span>
-        <span id="percentText">0%</span>
-      </div>
-      <div id="progress" role="progressbar" aria-label="Cache download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-        <div id="progressBar"></div>
-        <div id="percent">0%</div>
-      </div>
+    <div id="progress" role="progressbar" aria-label="Cache download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+      <div id="progressBar"></div>
+      <div id="percent">0%</div>
     </div>
-
-    <div class="metaGrid">
-      <div class="miniCard">
-        <div class="k">Home Tile ID</div>
-        <div class="v">HOST00014</div>
-      </div>
-      <div class="miniCard">
-        <div class="k">Auto Payload</div>
-        <div class="v">pldmgr_v0.6.6.elf</div>
-      </div>
-    </div>
-
     <div id="logContainer" hidden></div>
   </main>
 
   <footer id="footer">
     <div class="footerMain">PS5 14.xx WebKit AutoLoader v[[VERSION_PLACEHOLDER]] by Edigax (built [[BUILD_TIME_PLACEHOLDER]])</div>
-    <div class="footerCredits">Credits: Edigax &bull; BreadJS, Ascend &amp; GK1899 (ElNino) &bull; john-tornblom (elfldr / SDK) &bull; itsPLK (tile / pldmgr) &bull; amrly02 (style)</div>
+    <div class="footerCredits">Credits: Edigax &bull; BreadJS, Ascend &amp; GK1899 (ElNino) &bull; john-tornblom (elfldr / SDK) &bull; itsPLK (tile / pldmgr)</div>
   </footer>
 
   <div id="cacheCorruptOverlay" role="dialog" aria-modal="true" aria-labelledby="repairTitle" aria-describedby="repairMessage" hidden>
