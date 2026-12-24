@@ -67,7 +67,7 @@ jobs:
           \`\`\`
           EOF
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --prerelease=false --title "$TAG" --notes-file release_notes.md
+            gh release edit "$TAG" --draft=false --prerelease=false --title "$TAG" --notes-file release_notes.md
             gh release upload "$TAG" "$ARCHIVE" sha256sums.txt --clobber
           else
             gh release create "$TAG" "$ARCHIVE" sha256sums.txt \
