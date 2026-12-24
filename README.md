@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="./tile/assets/icon.svg" width="116" alt="PS5 14.xx WebKit AutoLoader Icon" />
+</p>
+
 <h1 align="center">PS5 14.xx Host</h1>
 <p align="center">
   Offline-capable WebKit &amp; kernel exploit host and standalone <b>PS5 14.xx WebKit AutoLoader</b> for <b>PS5 14.00 &ndash; 14.23</b> &mdash; powered by <b>ElNino</b> + <b>elfldr</b> + <b>Payload Manager</b>.<br>
