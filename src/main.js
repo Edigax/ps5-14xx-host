@@ -140,39 +140,50 @@ function send_elf_chunked(ipAddress, port, bytes) {
 }
 
 async function handoff_payload_manager() {
-  const url = (CHAIN_BASE && PLDMGR_PATH.indexOf('://') === -1) ? (CHAIN_BASE + PLDMGR_PATH) : PLDMGR_PATH;
-  logger.info('Fetching ' + PLDMGR_PATH + '...');
-  const resp = await fetch(url);
-  if (!resp.ok) throw new Error('Failed to fetch ' + PLDMGR_PATH + ' (' + resp.status + ')');
-  const raw = new Uint8Array(await resp.arrayBuffer());
-  if (raw.length < 0x1000 || raw[0] !== 0x7f || raw[1] !== 0x45 || raw[2] !== 0x4c || raw[3] !== 0x46) {
-    throw new Error('Invalid ELF header in ' + PLDMGR_PATH);
-  }
-
-  let sent = false;
-  let lastErr = null;
-  for (let attempt = 0; attempt < 6; attempt++) {
-    try {
-      await new Promise((r) => setTimeout(r, attempt === 0 ? 450 : 350));
-      send_elf_chunked('127.0.0.1', ELFLDR_PORT, raw);
-      sent = true;
-      break;
-    } catch (e) {
-      lastErr = e;
-    }
-  }
-  if (!sent) throw lastErr || new Error('Failed to reach elfldr on port ' + ELFLDR_PORT);
-
-  logger.info('Payload Manager sent to 127.0.0.1:' + ELFLDR_PORT + ' (' + raw.length + ' bytes).');
   const el = document.getElementById('success-banner');
-  for (let sec = 3; sec >= 1; sec--) {
+  try {
+    const url = (CHAIN_BASE && PLDMGR_PATH.indexOf('://') === -1) ? (CHAIN_BASE + PLDMGR_PATH) : PLDMGR_PATH;
+    logger.info('Fetching ' + PLDMGR_PATH + '...');
+    const resp = await fetch(url);
+    if (!resp.ok) throw new Error('Failed to fetch ' + PLDMGR_PATH + ' (' + resp.status + ')');
+    const raw = new Uint8Array(await resp.arrayBuffer());
+    if (raw.length < 0x1000 || raw[0] !== 0x7f || raw[1] !== 0x45 || raw[2] !== 0x4c || raw[3] !== 0x46) {
+      throw new Error('Invalid ELF header in ' + PLDMGR_PATH);
+    }
+
+    let sent = false;
+    let lastErr = null;
+    for (let attempt = 0; attempt < 6; attempt++) {
+      try {
+        await new Promise((r) => setTimeout(r, attempt === 0 ? 450 : 350));
+        send_elf_chunked('127.0.0.1', ELFLDR_PORT, raw);
+        sent = true;
+        break;
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    if (!sent) throw lastErr || new Error('Failed to reach elfldr on port ' + ELFLDR_PORT);
+
+    logger.info('Payload Manager sent to 127.0.0.1:' + ELFLDR_PORT + ' (' + raw.length + ' bytes).');
+    for (let sec = 3; sec >= 1; sec--) {
+      if (el) {
+        el.innerHTML = '<strong>Jailbreak complete!</strong> Loading Payload Manager in ' + sec + '...';
+        el.hidden = false;
+      }
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+    window.location.replace(PLDMGR_UI_URL);
+  } catch (err) {
+    const reason = (err && err.message) ? err.message : String(err);
+    logger.info('Payload Manager auto-launch skipped (' + reason + '); elfldr stays active on :' + ELFLDR_PORT + '.');
     if (el) {
-      el.innerHTML = '<strong>Jailbreak complete!</strong> Loading Payload Manager in ' + sec + '...';
+      el.innerHTML =
+        '<strong>Jailbreak complete!</strong> <code>elfldr</code> is running on port <code>' + ELFLDR_PORT +
+        '</code> (Payload Manager auto-load skipped).';
       el.hidden = false;
     }
-    await new Promise((r) => setTimeout(r, 1000));
   }
-  window.location.replace(PLDMGR_UI_URL);
 }
 
 //#region Bootstrap

@@ -36,7 +36,7 @@
 1. On your PS5 (`14.00 – 14.23`), open **Settings &rarr; Network &rarr; Set Up Internet Connection**, edit your connection, and point **Primary DNS** to a PS5 browser redirect DNS (such as `45.56.67.85`, or your own local PC/ESP DNS host).
 2. Open **Settings &rarr; User's Guide** and open **`https://edigax.github.io/ps5-14xx-host/`**.
 3. Wait until the **Cache** badge updates to **`Ready offline`** so AppCache caches the host locally.
-4. Disconnect from the internet if desired, then press **Jailbreak** (`elnino.html`) to run the WebKit + kernel chain and start `elfldr` / Payload Manager.
+4. Disconnect from the internet if desired, then press **Jailbreak** to run the WebKit + kernel chain, start `elfldr`, and auto-launch **Payload Manager** (`http://127.0.0.1:8084/`).
    - *Tip: If a run fails, reboot cleanly and reload the page. Passing `?full=1` on PC enables extra blurred background layers.*
 
 ### 2. Install PS5 14.xx WebKit AutoLoader (Standalone Tile ELF)
