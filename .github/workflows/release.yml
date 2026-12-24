@@ -1,0 +1,77 @@
+name: Release PS5 14.xx Host
+
+on:
+  push:
+    tags:
+      - 'ps5-14xx-host-v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. ps5-14xx-host-v1.0.0)'
+        required: true
+        default: 'ps5-14xx-host-v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Package self-host archive
+        id: pkg
+        run: |
+          if [[ "${GITHUB_REF:-}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [ -n "${{ github.event.inputs.tag }}" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="ps5-14xx-host-v1.0.0"
+          fi
+          ARCHIVE="${TAG}.zip"
+          mkdir -p stage
+          cp index.html elnino.html cache.appcache .nojekyll elfldr.elf README.md stage/
+          cp -r src payloads stage/
+          (cd stage && zip -qr "../${ARCHIVE}" .)
+          rm -rf stage
+          sha256sum "${ARCHIVE}" > sha256sums.txt
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "archive=${ARCHIVE}" >> "$GITHUB_OUTPUT"
+
+      - name: Delete previous releases and publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.pkg.outputs.tag }}
+          ARCHIVE: ${{ steps.pkg.outputs.archive }}
+        run: |
+          for OLD in $(gh release list --limit 50 --json tagName --jq '.[].tagName'); do
+            if [ "$OLD" != "$TAG" ]; then
+              gh release delete "$OLD" --yes --cleanup-tag || true
+            fi
+          done
+          cat <<EOF > release_notes.md
+          > **Testing Disclaimer:** Please test carefully before relying on new builds on your console. \`14.xx\` exploitation is still experimental and may cause **system instability, unexpected reboots, or kernel panics**.
+
+          ## PS5 14.xx Host ${TAG}
+
+          Offline-capable GitHub Pages &amp; self-hostable WebKit/kernel host for **PS5 14.00 &ndash; 14.23** powered by **ElNino** with **AppCache offline caching**.
+
+          - **Live Host:** <https://edigax.github.io/ps5-14xx-host/>
+          - \`${ARCHIVE}\` &mdash; Full static host bundle for local web server / offline hosting
+          - \`sha256sums.txt\` &mdash; SHA-256 checksum
+
+          \`\`\`
+          $(cat sha256sums.txt)
+          \`\`\`
+          EOF
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --prerelease=false --title "$TAG" --notes-file release_notes.md
+            gh release upload "$TAG" "$ARCHIVE" sha256sums.txt --clobber
+          else
+            gh release create "$TAG" "$ARCHIVE" sha256sums.txt \
+              --target "$GITHUB_SHA" \
+              --title "$TAG" \
+              --notes-file release_notes.md
+          fi

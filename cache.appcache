@@ -1,0 +1,35 @@
+CACHE MANIFEST
+# Version: ps5-14xx-host-v1.0.0-elnino
+
+CACHE:
+index.html
+elnino.html
+elfldr.elf
+payloads/pldmgr_v0.6.6.elf
+src/core.js
+src/main.js
+src/userland.js
+src/firmware/impl.js
+src/firmware/supported.js
+src/firmware/calibration/14.00.js
+src/firmware/calibration/14.10.js
+src/firmware/calibration/14.20.js
+src/firmware/calibration/14.22.js
+src/firmware/calibration/14.23.js
+src/firmware/offsets/14.00.js
+src/firmware/offsets/14.10.js
+src/firmware/offsets/14.20.js
+src/firmware/offsets/14.22.js
+src/firmware/offsets/14.23.js
+src/native/arena.js
+src/native/boot.fast.js
+src/native/boot.js
+src/native/boot.original.js
+src/native/call.js
+src/native/rop.js
+src/poc/payload.js
+src/webkit/arw.js
+src/webkit/fontranges-entry.js
+
+NETWORK:
+*
