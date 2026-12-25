@@ -9,7 +9,7 @@
 </p>
 
 > [!WARNING]
-> **Testing Disclaimer (v1.0.6):** `14.xx` exploitation (`14.00 – 14.42`) is experimental and may cause **system instability, unexpected reboots, or kernel panics**. (*ElNino bundles `elfldr.elf` and loads `pldmgr_v0.6.6.elf`; `kstuff` is not bundled yet.*)
+> **Testing Disclaimer (v1.0.7):** `14.xx` exploitation (`14.00 – 14.42`) is experimental and may cause **system instability, unexpected reboots, or kernel panics**. (*ElNino bundles `elfldr.elf` and loads `pldmgr_v0.6.6.elf`; `kstuff` is not bundled yet.*)
 
 <p align="center">
   <a href="https://edigax.github.io/ps5-14xx-host/"><img src="https://img.shields.io/badge/Live_Host-edigax.github.io%2Fps5--14xx--host-155DFC?style=flat-square" alt="Live Host" /></a>
@@ -46,16 +46,16 @@
    - *Tip: If a run fails, restart your PS5 cleanly and reload the page.*
 
 #### Option B: Self-Hosted Local DNS (100% Offline PC Host — Windows `.exe` / Python `.py`)
-1. Download **`ps5-14xx-host-v1.0.6.exe`** (Windows) or **`ps5-14xx-host-v1.0.6.py`** (macOS / Linux / Python 3) from [**Releases**](https://github.com/Edigax/ps5-14xx-host/releases/latest).
-2. Run **`ps5-14xx-host-v1.0.6.exe`** as Administrator (or run `sudo python3 ps5-14xx-host-v1.0.6.py` on macOS/Linux) and note the LAN IP printed in the console.
+1. Download **`ps5-14xx-host-v1.0.7.exe`** (Windows) or **`ps5-14xx-host-v1.0.7.py`** (macOS / Linux / Python 3) from [**Releases**](https://github.com/Edigax/ps5-14xx-host/releases/latest).
+2. Run **`ps5-14xx-host-v1.0.7.exe`** as Administrator (or run `sudo python3 ps5-14xx-host-v1.0.7.py` on macOS/Linux) and note the LAN IP printed in the console.
 3. On your PS5 (`14.00 – 14.42`), set **Primary DNS** to your PC's LAN IP (Secondary DNS `0.0.0.0`).
 4. Open **Settings &rarr; User's Guide** — it opens **PS5 14.xx Host** directly from your PC, runs ElNino + `elfldr`, and serves **Payload Manager** locally (`port 8080`) with zero internet required.
 
 ### 2. Install PS5 14.xx WebKit AutoLoader (Offline Home Screen Tile)
 Once **Payload Manager** or **`elfldr` (`port 9021`)** is running on your PS5, install the standalone Home Screen AutoLoader:
 
-1. Download **`ps5-14xx-webkit-autoloader-v1.0.6.elf`** from [**Releases**](https://github.com/Edigax/ps5-14xx-host/releases/latest).
-2. Send or launch **`ps5-14xx-webkit-autoloader-v1.0.6.elf`** via Payload Manager (USB) or `elfldr` (`port 9021`).
+1. Download **`ps5-14xx-webkit-autoloader-v1.0.7.elf`** from [**Releases**](https://github.com/Edigax/ps5-14xx-host/releases/latest).
+2. Send or launch **`ps5-14xx-webkit-autoloader-v1.0.7.elf`** via Payload Manager (USB) or `elfldr` (`port 9021`).
 3. Wait for the local installer page (`http://127.0.0.1:18184/`) to cache ElNino offline (`100%`), write `/data/elnino_autoloader/autoload.elf`, and register **`PS5 14.xx JB`** (`HOST00014`) on your Home Screen.
 4. **Reboot once**, disconnect from the internet, and launch **`PS5 14.xx JB`** from the Home Screen to run ElNino + `autoload.elf` (`elfldr` + Payload Manager) completely offline.
 

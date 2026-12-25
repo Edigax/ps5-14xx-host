@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to publish (e.g. ps5-14xx-host-v1.0.6)'
+        description: 'Release tag to publish (e.g. ps5-14xx-host-v1.0.7)'
         required: true
-        default: 'ps5-14xx-host-v1.0.6'
+        default: 'ps5-14xx-host-v1.0.7'
 
 permissions:
   contents: write
@@ -33,7 +33,7 @@ jobs:
           elif [ -n "${{ github.event.inputs.tag }}" ]; then
             TAG="${{ github.event.inputs.tag }}"
           else
-            TAG="ps5-14xx-host-v1.0.6"
+            TAG="ps5-14xx-host-v1.0.7"
           fi
           VERSION="${TAG#ps5-14xx-host-v}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
@@ -138,12 +138,9 @@ jobs:
               gh release delete "$OLD" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
             fi
           done
-          python3 - <<PY
-          import os, pathlib
-          tag = os.environ["TAG"]
-          elf = os.environ["ELF"]
-          py = os.environ["PY"]
-          exe = os.environ["EXE"]
+          python3 - "$TAG" "$ELF" "$PY" "$EXE" <<'PY'
+          import pathlib, sys
+          tag, elf, py, exe = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
           notes = f"""> **Testing Disclaimer:** Please test carefully before relying on new builds on your console. `14.xx` exploitation (`14.00 - 14.42`) is still experimental and may cause **system instability, unexpected reboots, or kernel panics**.
 
           ## PS5 14.xx Host {tag}
@@ -158,7 +155,7 @@ jobs:
 
           - **Live Host:** <https://edigax.github.io/ps5-14xx-host/>
           """
-          pathlib.Path("release_notes.md").write_text("\n".join(line[10:] if line.startswith("          ") else line for line in notes.splitlines()) + "\n")
+          pathlib.Path("release_notes.md").write_text("\n".join(line[10:] if line.startswith("          ") else line for line in notes.splitlines()) + "\n", encoding="utf-8")
           PY
           gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes || true
           gh release create "$TAG" \
