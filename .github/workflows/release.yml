@@ -15,8 +15,11 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  build-linux:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,25 +45,90 @@ jobs:
             -f tile/third_party/ps5-webkit-remote-loader/Dockerfile.sdk \
             tile/third_party/ps5-webkit-remote-loader
 
-      - name: Build WebKit AutoLoader ELF
-        id: pkg
+      - name: Build WebKit AutoLoader ELF & PC Host script
         run: |
           VERSION="${{ steps.meta.outputs.version }}"
           ELF="ps5-14xx-webkit-autoloader-v${VERSION}.elf"
+          PY="ps5-14xx-host-v${VERSION}.py"
 
           docker run --rm -e BUILD_TYPE=stable -v "${{ github.workspace }}/tile:/src" -w /src \
             ps5-webkit-autoloader-sdk make clean all
 
           cp tile/installer.elf "./${ELF}"
-          sha256sum "${ELF}" > sha256sums.txt
-          echo "elf=${ELF}" >> "$GITHUB_OUTPUT"
+          python3 tools/build_pc_host.py --version "${VERSION}" --output "./${PY}"
+          test -s "./${ELF}"
+          test -s "./${PY}"
+          test -s "./tile/assets/icon.ico"
+
+      - name: Upload Linux build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-artifacts
+          if-no-files-found: error
+          path: |
+            ps5-14xx-webkit-autoloader-v*.elf
+            ps5-14xx-host-v*.py
+            tile/assets/icon.ico
+          retention-days: 1
+
+  build-windows:
+    needs: build-linux
+    runs-on: windows-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PyInstaller
+        run: pip install pyinstaller pillow
+
+      - name: Download Linux artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-artifacts
+          path: .
+
+      - name: Build Windows self-hosting executable
+        run: |
+          $VER = "${{ needs.build-linux.outputs.version }}"
+          pyinstaller --onefile --noconfirm --icon tile/assets/icon.ico --name "ps5-14xx-host-v${VER}" "ps5-14xx-host-v${VER}.py"
+
+      - name: Upload Windows executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-artifacts
+          if-no-files-found: error
+          path: dist/ps5-14xx-host-v*.exe
+          retention-days: 1
+
+  publish:
+    needs: [build-linux, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Linux artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-artifacts
+          path: .
+
+      - name: Download Windows executable
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-artifacts
+          path: .
 
       - name: Delete previous releases and publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.meta.outputs.tag }}
-          ELF: ${{ steps.pkg.outputs.elf }}
+          TAG: ${{ needs.build-linux.outputs.tag }}
+          VERSION: ${{ needs.build-linux.outputs.version }}
         run: |
+          ELF="ps5-14xx-webkit-autoloader-v${VERSION}.elf"
+          PY="ps5-14xx-host-v${VERSION}.py"
+          EXE="ps5-14xx-host-v${VERSION}.exe"
+
+          sha256sum "$ELF" "$PY" "$EXE" > sha256sums.txt
+
           for OLD in $(gh release list --limit 50 --json tagName --jq '.[].tagName'); do
             if [ "$OLD" != "$TAG" ]; then
               gh release delete "$OLD" --yes --cleanup-tag || true
@@ -70,15 +138,19 @@ jobs:
           import os, pathlib
           tag = os.environ["TAG"]
           elf = os.environ["ELF"]
+          py = os.environ["PY"]
+          exe = os.environ["EXE"]
           notes = f"""> **Testing Disclaimer:** Please test carefully before relying on new builds on your console. `14.xx` exploitation (`14.00 - 14.42`) is still experimental and may cause **system instability, unexpected reboots, or kernel panics**.
 
-          ## PS5 14.xx WebKit AutoLoader {tag}
+          ## PS5 14.xx Host {tag}
 
-          Clean v1.0.6 rebuild powered directly by upstream **BreadJS ElNino** (`14.00 - 14.42`) for the AutoStart URL host and **eymenhuda / itsPLK `elnino-autoloader`** for the standalone Home Screen AutoLoader ELF.
+          Powered directly by upstream **BreadJS ElNino** (`14.00 - 14.42`) and **eymenhuda / itsPLK `elnino-autoloader`** (`PS5 14.xx JB`, `HOST00014`).
 
           ### Downloads
-          - `{elf}` &mdash; **PS5 14.xx WebKit AutoLoader ELF** (`HOST00014`, port `18184`): caches ElNino offline via AppCache, installs the Home Screen tile, and auto-launches `autoload.elf` (`elfldr` + Payload Manager) after kernel exploit *(no `kstuff` ELF bundled yet)*
-          - `sha256sums.txt` &mdash; SHA-256 checksum
+          - `{elf}` &mdash; **PS5 14.xx JB Offline Tile ELF** (`HOST00014`, port `18184`): caches ElNino offline via AppCache and installs the Home Screen tile *(no `kstuff` ELF bundled yet)*
+          - `{exe}` &mdash; **Windows Self-Hosting DNS + Web Server** (100% offline LAN exploit host + Payload Manager)
+          - `{py}` &mdash; **macOS / Linux / Python Self-Hosting DNS + Web Server** (`sudo python3 {py}`)
+          - `sha256sums.txt` &mdash; SHA-256 checksums
 
           - **Live Host:** <https://edigax.github.io/ps5-14xx-host/>
           """
@@ -89,4 +161,6 @@ jobs:
             --title "PS5 14.xx Host ${TAG}" \
             --notes-file release_notes.md \
             "${ELF}" \
+            "${EXE}" \
+            "${PY}" \
             sha256sums.txt

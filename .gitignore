@@ -4,6 +4,11 @@ __pycache__/
 *.pyc
 *.log
 _site/
+dist/
+build/
 release_notes.md
 sha256sums.txt
 ps5-14xx-webkit-autoloader-v*.elf
+ps5-14xx-host-v*.py
+ps5-14xx-host-v*.exe
+ps5-14xx-host-v*.spec

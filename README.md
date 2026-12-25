@@ -32,7 +32,9 @@
 
 ## Setup Instructions
 
-### 1. Run the URL Host (AutoStart — User's Guide)
+### 1. Run the Host (Two Options)
+
+#### Option A: Public DNS + Live URL (User's Guide)
 1. On your PS5 (`14.00 – 14.42`), open **Settings &rarr; Network &rarr; Set Up Internet Connection**, edit your connection, set **DNS Settings** to **Manual**, and set **Primary DNS** to **`45.56.67.85`** (leave **Secondary DNS** as `0.0.0.0`).
 2. Open **Settings &rarr; User's Guide** (`etawen.dev`), type **`edigax.github.io/ps5-14xx-host/`** into the URL input box, and press **Go**:
 
@@ -42,6 +44,12 @@
 
 3. The host automatically detects your firmware, runs **ElNino** immediately on load, starts **`elfldr`**, and navigates to **`http://127.0.0.1:9021/?uri=...`** to launch **Payload Manager** (`pldmgr_v0.6.6.elf`).
    - *Tip: If a run fails, restart your PS5 cleanly and reload the page.*
+
+#### Option B: Self-Hosted Local DNS (100% Offline PC Host — Windows `.exe` / Python `.py`)
+1. Download **`ps5-14xx-host-v1.0.6.exe`** (Windows) or **`ps5-14xx-host-v1.0.6.py`** (macOS / Linux / Python 3) from [**Releases**](https://github.com/Edigax/ps5-14xx-host/releases/latest).
+2. Run **`ps5-14xx-host-v1.0.6.exe`** as Administrator (or run `sudo python3 ps5-14xx-host-v1.0.6.py` on macOS/Linux) and note the LAN IP printed in the console.
+3. On your PS5 (`14.00 – 14.42`), set **Primary DNS** to your PC's LAN IP (Secondary DNS `0.0.0.0`).
+4. Open **Settings &rarr; User's Guide** — it opens **PS5 14.xx Host** directly from your PC, runs ElNino + `elfldr`, and serves **Payload Manager** locally (`port 8080`) with zero internet required.
 
 ### 2. Install PS5 14.xx WebKit AutoLoader (Offline Home Screen Tile)
 Once **Payload Manager** or **`elfldr` (`port 9021`)** is running on your PS5, install the standalone Home Screen AutoLoader:
@@ -61,6 +69,7 @@ Once **Payload Manager** or **`elfldr` (`port 9021`)** is running on your PS5, i
 | `src/` | Upstream `BreadJS/elnino` FontRanges WebKit &amp; native kernel chain (`14.00 – 14.42`) |
 | `elfldr.elf` | ELF loader binary executed after native bootstrap |
 | `payloads/pldmgr_v0.6.6.elf` | Upstream [`itsPLK/ps5-payload-manager`](https://github.com/itsPLK/ps5-payload-manager) payload (`v0.6.6`) |
+| `tools/build_pc_host.py` | Bundles the root AutoStart host + DNS/HTTPS/HTTP server into standalone `.py` &amp; Windows `.exe` releases |
 | `tile/` | Upstream [`eymenhuda/elnino-autoloader`](https://github.com/eymenhuda/elnino-autoloader) standalone offline installer (`HOST00014`, port `18184`) |
 
 ---
