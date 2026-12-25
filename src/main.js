@@ -27,6 +27,7 @@ window.onunhandledrejection = function (event) {
 
 //#region Loader
 const LOAD_TIMEOUT_MS = 15000;
+const CACHE_TAG = String(Date.now());
 
 // Base URL for the rest of the src/ chain. Derived from where main.js itself
 // was loaded from, so if index.html fell back to the GitHub Pages copy of
@@ -58,7 +59,7 @@ function load_script(src) {
       script.remove();
     }
 
-    script.src = src;
+    script.src = src.includes('?') ? src : `${src}?v=${CACHE_TAG}`;
     script.onload = () => {
       cleanup();
       resolve();
@@ -73,20 +74,8 @@ function load_script(src) {
 }
 //#endregion
 
-function configure_navigation_links() {
-  try {
-    const inTile = window.location.pathname.indexOf('/app/') === 0;
-    const backHref = inTile ? '/app/index.html' : 'index.html';
-    const restartBack = document.getElementById('restart-back-btn');
-    if (restartBack) restartBack.href = backHref;
-    const topBack = document.querySelector('.actions .back-btn');
-    if (topBack && inTile) topBack.href = backHref;
-  } catch (ignore) {}
-}
-
 //#region Bootstrap
 async function main() {
-  configure_navigation_links();
   await load_script('src/core.js');
   logger.init();
 
@@ -129,9 +118,9 @@ async function main() {
   await load_script('src/firmware/impl.js');
   await load_script('src/webkit/arw.js');
   const bootScript = /(?:\?|&)(?:full|debug|slow)=1\b/.test(window.location.search)
-    ? 'src/native/boot.original.js'
-    : 'src/native/boot.fast.js';
-  await load_script(bootScript);
+ ? 'src/native/boot.original.js'
+ : 'src/native/boot.fast.js';
+ await load_script(bootScript);
   await load_script('src/native/rop.js');
   await load_script('src/native/call.js');
   await load_script('src/native/arena.js');
@@ -148,14 +137,19 @@ async function main() {
   show_success();
   logger.info(`pid = ${result.verdict}`);
 
-  // Match BreadJS/elnino (eb72762): navigate directly to elfldr's ?uri
-  // endpoint so elfldr downloads/reads and spawns Payload Manager outside the
-  // WebKit process with zero extra JS buffer allocation.
+  // Chain is done and elfldr is up on 127.0.0.1:9021. Auto-load the Payload
+  // Manager the same way the working button does: a TOP-LEVEL NAVIGATION to
+  // elfldr's ?uri endpoint (NOT XHR -- a navigation to http://127.0.0.1 is not
+  // mixed-content-blocked, so this works from https/GitHub too). elfldr
+  // downloads + spawns pldmgr itself. We wait a moment so elfldr has bound 9021.
   try {
-    const inTile = window.location.pathname.indexOf('/app/') === 0;
-    const pmUrl = inTile
-      ? 'file:///data/ps5-14xx-autoloader/pldmgr_v0.6.6.elf'
-      : 'https://raw.githubusercontent.com/Edigax/ps5-14xx-host/main/payloads/pldmgr_v0.6.6.elf';
+    // NOTE: must be an UNCOMPRESSED host. GitHub Pages (and many CDNs) gzip
+    // this .elf (Content-Encoding: gzip), which elfldr's sceHttp fetch cannot
+    // handle -- it mallocs Content-Length (the COMPRESSED size) and reads gzip
+    // bytes, so the ELF is corrupt/truncated. raw.githubusercontent.com serves
+    // it raw: application/octet-stream, real Content-Length, no gzip, 200 direct
+    // (no redirect). Change the owner/repo/branch here if you fork or rename.
+    const pmUrl = 'https://raw.githubusercontent.com/Edigax/ps5-14xx-host/main/payloads/pldmgr_v0.6.6.elf';
     const dest = 'http://127.0.0.1:9021/?uri=' + encodeURIComponent(pmUrl);
     logger.info('');
     logger.info('=== Jailbreak complete — loading PS5 Payload Manager v0.6.6 now… ===');
@@ -168,6 +162,7 @@ async function main() {
 //#endregion
 
 //#region Firmware UI
+// Shows the autodetected firmware under the brand line and colours it by support.
 function show_firmware(fw, supported) {
   try {
     const el = document.getElementById('fw-detect');
@@ -179,25 +174,22 @@ function show_firmware(fw, supported) {
   } catch (ignore) {}
 }
 
+// Updates the console status pill (e.g. "Ready" -> "Unsupported firmware").
 function set_status(text) {
   try {
     const t = document.getElementById('status-text');
     if (t) t.textContent = text;
-    const dot = document.getElementById('status-dot');
-    if (dot) {
-      dot.classList.remove('ok', 'bad');
-      if (text === 'Jailbroken') dot.classList.add('ok');
-      else if (text === 'Unsupported firmware') dot.classList.add('bad');
-    }
   } catch (ignore) {}
 }
 
+// Shown once when the chain succeeds: a success banner at the bottom (the green
+// twin of the red restart banner) telling the user the jailbreak is done.
 function show_success() {
   try {
     const el = document.getElementById('success-banner');
     if (el) {
       el.innerHTML =
-        '<strong>Jailbreak complete!</strong> <code>elfldr</code> is running &mdash; loading <strong>Payload Manager</strong> in 3s&hellip;';
+        '\uD83C\uDFC4 <strong>Jailbreak complete!</strong> ElNino rode the wave all the way in &mdash; your PS5 is yours now. Go have some fun. \uD83E\uDD19';
       el.hidden = false;
     }
     set_status('Jailbroken');

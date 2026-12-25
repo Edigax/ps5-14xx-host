@@ -1,171 +1,78 @@
-<!DOCTYPE html>
-<html lang="en" manifest="cache.appcache">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PS5 14.xx Host</title>
-<style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { height: 100%; }
-  body {
-    background: #041016;
-    color: #e2ecff;
-    font-family: Arial, Helvetica, sans-serif;
-    display: -webkit-flex;
-    display: flex;
-    -webkit-flex-direction: column;
-    flex-direction: column;
-    -webkit-justify-content: space-between;
-    justify-content: space-between;
-    -webkit-align-items: center;
-    align-items: center;
-    text-align: center;
-    padding: 36px 20px 24px;
-  }
-  h1 { font-size: 2rem; font-weight: 700; color: #f0f7ff; }
-  .sub { margin-top: 6px; font-size: 0.9rem; color: #7dd3fc; }
-  .pills {
-    display: -webkit-flex;
-    display: flex;
-    -webkit-flex-wrap: wrap;
-    flex-wrap: wrap;
-    -webkit-justify-content: center;
-    justify-content: center;
-    gap: 10px;
-    margin-top: 18px;
-  }
-  .pill {
-    padding: 7px 14px;
-    border-radius: 6px;
-    background: #07182b;
-    border: 1px solid #155dfc;
-    font-size: 0.88rem;
-    color: #e2ecff;
-  }
-  .pill.ready { border-color: #10b981; color: #34d399; }
-  .pill.error { border-color: #ef4444; color: #f87171; }
-  .pill.muted { border-color: #334155; color: #94a3b8; }
-  #notice {
-    display: none;
-    margin-top: 14px;
-    padding: 10px 14px;
-    border-radius: 6px;
-    background: #07182b;
-    border: 1px solid #ef4444;
-    color: #f87171;
-    font-size: 0.88rem;
-    max-width: 520px;
-  }
-  .btn {
-    display: inline-block;
-    padding: 18px 84px;
-    border-radius: 8px;
-    background: #155dfc;
-    border: 1px solid #3b82f6;
-    color: #ffffff;
-    font-size: 1.3rem;
-    font-weight: 700;
-    text-decoration: none;
-  }
-  .btn:focus, .btn:hover { background: #1d4ed8; outline: none; }
-  .note { margin-top: 12px; font-size: 0.85rem; color: #94a3b8; }
-  .credits { font-size: 0.78rem; color: #64748b; line-height: 1.5; max-width: 720px; }
-  .credits b { color: #93c5fd; }
-</style>
-</head>
-<body>
-  <header>
-    <h1>PS5 14.xx Host</h1>
-    <div class="sub">ElNino WebKit + elfldr + Payload Manager (14.00 &ndash; 14.40)</div>
-    <div class="pills">
-      <div id="fw-pill" class="pill">Firmware: <b id="current-fw">Unknown</b></div>
-      <div id="cache-pill" class="pill">Cache: <b id="cache-state">Checking...</b></div>
-      <div class="pill">Range: <b>14.00 &ndash; 14.40</b></div>
-    </div>
-    <div id="notice"></div>
-  </header>
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#041016" />
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+    <title>PS5 14.xx Host — ElNino AutoStart</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="page">
+      <header class="intro">
+        <div class="brand-row">
+          <img class="project-logo" src="project-logo.png" alt="PS5 14.xx Host" />
+          <div class="brand-copy">
+            <h1>PS5 14.xx Host</h1>
+            <p class="creators">by <strong>Edigax</strong> &bull; ElNino by <strong>BreadJS</strong>, <strong>Ascend</strong> &amp; <strong>GK1899</strong></p>
+            <p class="fw-detect" id="fw-detect" aria-live="polite" hidden>Detecting firmware…</p>
+          </div>
+        </div>
+        <div class="credits-area">
+          <div class="credits" aria-label="Credits">
+            <p><strong>ElNino</strong> &mdash; 14.00–14.42 WebKit &amp; Kernel Chain</p>
+            <p><strong>SSN (Jaden Miller)</strong> &mdash; FontRanges userland R/W</p>
+            <p><strong>john-tornblom &amp; itsPLK</strong> &mdash; elfldr + Payload Manager</p>
+          </div>
+          <aside class="community-thanks" aria-label="Version and mode">
+            <strong>v1.0.6 AutoStart</strong>
+            <span>Runs ElNino &rarr; elfldr &rarr; Payload Manager.</span>
+          </aside>
+        </div>
+      </header>
 
-  <main>
-    <a tabindex="0" class="btn" id="run-jb" href="elnino.html?auto=pldmgr">Jailbreak</a>
-    <div class="note">ElNino WebKit &rarr; elfldr &rarr; Payload Manager</div>
-  </main>
+      <section class="console" aria-label="Jailbreak logs">
+        <div class="console-header">
+          <div class="console-heading">
+            <span class="console-icon" aria-hidden="true">&gt;_</span>
+            <h2>Logs</h2>
+          </div>
+          <span class="console-status"><span class="status-dot" id="status-dot"></span><span id="status-text">Ready</span></span>
+        </div>
+        <div class="log-output" id="log-output" role="log" aria-live="polite" aria-relevant="additions">
+          <pre id="console"></pre>
+        </div>
+        <div class="console-footer"><span>PS5 14.xx AUTOSTART CONSOLE</span><span id="log-count">native bootstrap</span></div>
+      </section>
 
-  <footer class="credits">
-    Credits: BreadJS, Ascend, GK1899 (ElNino) &bull; SSN / Jaden Miller (Userland R/W) &bull;
-    john-tornblom (elfldr) &bull; itsPLK (pldmgr) &bull; n13ldo &bull; UnknownLabs &bull; <b>Edigax</b>
-  </footer>
+      <p id="success-banner" class="success-banner" role="status" hidden></p>
 
-  <script>
-    (function () {
-      var SUPPORTED = ["14.00", "14.10", "14.20", "14.22", "14.23", "14.40"];
-      var m = /PlayStation\s+5[/ ](\d+)\.(\d+)/.exec(navigator.userAgent);
-      var fw = m ? (parseInt(m[1], 10) + "." + parseInt(m[2], 16).toString(16).padStart(2, "0")) : "";
-      var ok = !!fw && SUPPORTED.indexOf(fw) !== -1;
+      <p id="restart-banner" class="restart-banner" role="alert" hidden>
+        &#9888; Something failed &mdash; please <strong>restart your PS5</strong> and reload this page to try again.
+      </p>
+    </main>
 
-      var fwPill = document.getElementById("fw-pill");
-      var notice = document.getElementById("notice");
-      if (!fw) {
-        notice.textContent = "Firmware not detected — open this page from the PS5 browser (14.00 - 14.40).";
-        notice.style.display = "block";
-      } else if (!ok) {
-        notice.textContent = "Firmware " + fw + " is not supported. Supported: " + SUPPORTED.join(", ") + ".";
-        notice.style.display = "block";
-        fwPill.className = "pill error";
-      } else {
-        fwPill.className = "pill ready";
-      }
-      document.getElementById("current-fw").textContent = fw || "Not detected";
+    <!-- Native bootstrap: load the modular src/ chain entry. src/main.js loads
+         src/core.js (the logger that writes to #console above) and the rest of the
+         chain, then runs fontranges_main(). All on-screen output goes through #console. -->
+    <script>
+      (function () {
+        const FALLBACK = 'https://edigax.github.io/ps5-14xx-host/src/main.js';
+        const cacheBust = '?v=' + Date.now();
 
-      var cachePill = document.getElementById("cache-pill");
-      var cacheState = document.getElementById("cache-state");
-      var appCache = window.applicationCache;
+        function load(src, onerror) {
+          const script = document.createElement('script');
+          script.src = src + cacheBust;
+          script.async = false;
+          if (onerror) script.onerror = onerror;
+          document.body.appendChild(script);
+        }
 
-      function setCache(text, cls) {
-        cacheState.textContent = text;
-        cachePill.className = "pill" + (cls ? (" " + cls) : "");
-      }
-
-      if (!appCache) {
-        setCache("PS5 WebKit only", "muted");
-      } else {
-        if (appCache.status === appCache.IDLE) setCache("Ready offline", "ready");
-        else if (appCache.status === appCache.UNCACHED) setCache("Not cached", "");
-
-        appCache.addEventListener("checking", function () { setCache("Checking...", ""); });
-        appCache.addEventListener("downloading", function () { setCache("Caching 0%", ""); });
-        appCache.addEventListener("progress", function (e) {
-          if (e && e.total > 0) setCache("Caching " + Math.min(99, Math.round((e.loaded * 100) / e.total)) + "%", "");
-          else setCache("Caching...", "");
+        load('src/main.js', function () {
+          load(FALLBACK);
         });
-        appCache.addEventListener("cached", function () {
-          try { sessionStorage.removeItem("host14.cache-reloaded"); } catch (e) {}
-          setCache("Ready offline", "ready");
-        });
-        appCache.addEventListener("noupdate", function () {
-          try { sessionStorage.removeItem("host14.cache-reloaded"); } catch (e) {}
-          setCache("Ready offline", "ready");
-        });
-        appCache.addEventListener("updateready", function () {
-          if (appCache.status === appCache.UPDATEREADY) {
-            try { appCache.swapCache(); } catch (e) {}
-          }
-          setCache("Updated offline", "ready");
-          try {
-            if (!sessionStorage.getItem("host14.cache-reloaded")) {
-              sessionStorage.setItem("host14.cache-reloaded", "1");
-              setTimeout(function () { location.reload(); }, 400);
-            }
-          } catch (e) {}
-        });
-        appCache.addEventListener("error", function () {
-          if (appCache.status === appCache.IDLE) setCache("Ready offline", "ready");
-          else setCache("Check failed", "error");
-        });
-        appCache.addEventListener("obsolete", function () { setCache("Cache obsolete", "error"); });
-      }
-
-      try { document.getElementById("run-jb").focus(); } catch (e) {}
-    })();
-  </script>
-</body>
+      })();
+    </script>
+  </body>
 </html>

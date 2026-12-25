@@ -1,0 +1,9 @@
+[submodule "tile/third_party/ps5-unified-autoloader"]
+	path = tile/third_party/ps5-unified-autoloader
+	url = https://github.com/itsPLK/ps5-unified-autoloader.git
+[submodule "tile/third_party/ps5-elfldr"]
+	path = tile/third_party/ps5-elfldr
+	url = https://github.com/itsPLK/ps5-elfldr.git
+[submodule "tile/third_party/ps5-webkit-remote-loader"]
+	path = tile/third_party/ps5-webkit-remote-loader
+	url = https://github.com/itsPLK/ps5-webkit-remote-loader.git

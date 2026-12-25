@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to publish (e.g. ps5-14xx-host-v1.0.5)'
+        description: 'Release tag to publish (e.g. ps5-14xx-host-v1.0.6)'
         required: true
-        default: 'ps5-14xx-host-v1.0.5'
+        default: 'ps5-14xx-host-v1.0.6'
 
 permissions:
   contents: write
@@ -19,6 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Determine tag and version
         id: meta
@@ -28,50 +30,28 @@ jobs:
           elif [ -n "${{ github.event.inputs.tag }}" ]; then
             TAG="${{ github.event.inputs.tag }}"
           else
-            TAG="ps5-14xx-host-v1.0.5"
+            TAG="ps5-14xx-host-v1.0.6"
           fi
           VERSION="${TAG#ps5-14xx-host-v}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
-      - name: Install toolchain dependencies
+      - name: Build PS5 Payload SDK Docker image
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential clang-18 lld-18 llvm-18 make python3 \
-            python3-pyelftools librsvg2-bin wget curl unzip ca-certificates zip
-          sudo ln -sf /usr/bin/clang-18 /usr/local/bin/clang
-          sudo ln -sf /usr/bin/clang++-18 /usr/local/bin/clang++
-          sudo ln -sf /usr/bin/ld.lld-18 /usr/local/bin/ld.lld
-
-      - name: Install PS5 Payload SDK
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          SDK_URL="$(curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" \
-            https://api.github.com/repos/ps5-payload-dev/sdk/releases/latest | \
-            python3 -c "import sys,json; d=json.load(sys.stdin); print(next(a['browser_download_url'] for a in d['assets'] if a['name']=='ps5-payload-sdk.zip'))")"
-          curl -fsSL -o "$RUNNER_TEMP/ps5-payload-sdk.zip" "$SDK_URL"
-          sudo mkdir -p /opt
-          sudo unzip -q -o "$RUNNER_TEMP/ps5-payload-sdk.zip" -d /opt
-          sudo chown -R "$(id -u):$(id -g)" /opt/ps5-payload-sdk
-          echo "PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk" >> "$GITHUB_ENV"
-          echo "/opt/ps5-payload-sdk/bin" >> "$GITHUB_PATH"
-          /opt/ps5-payload-sdk/bin/prospero-clang --version
-
-      - name: Build static libmicrohttpd for PS5 SDK
-        run: bash tile/tools/build_deps.sh
+          docker build -t ps5-webkit-autoloader-sdk \
+            -f tile/third_party/ps5-webkit-remote-loader/Dockerfile.sdk \
+            tile/third_party/ps5-webkit-remote-loader
 
       - name: Build WebKit AutoLoader ELF
         id: pkg
         run: |
           VERSION="${{ steps.meta.outputs.version }}"
-          TAG="${{ steps.meta.outputs.tag }}"
           ELF="ps5-14xx-webkit-autoloader-v${VERSION}.elf"
 
-          make -C tile clean all VERSION="${VERSION}"
-          cp "tile/${ELF}" "./${ELF}"
+          docker run --rm -e BUILD_TYPE=stable -v "${{ github.workspace }}/tile:/src" -w /src \
+            ps5-webkit-autoloader-sdk make clean all
 
+          cp tile/installer.elf "./${ELF}"
           sha256sum "${ELF}" > sha256sums.txt
           echo "elf=${ELF}" >> "$GITHUB_OUTPUT"
 
@@ -86,29 +66,27 @@ jobs:
               gh release delete "$OLD" --yes --cleanup-tag || true
             fi
           done
-          cat <<EOF > release_notes.md
-          > **Testing Disclaimer:** Please test carefully before relying on new builds on your console. \`14.xx\` exploitation is still experimental and may cause **system instability, unexpected reboots, or kernel panics**.
+          python3 - <<PY
+          import os, pathlib
+          tag = os.environ["TAG"]
+          elf = os.environ["ELF"]
+          notes = f"""> **Testing Disclaimer:** Please test carefully before relying on new builds on your console. `14.xx` exploitation (`14.00 - 14.42`) is still experimental and may cause **system instability, unexpected reboots, or kernel panics**.
 
-          ## PS5 14.xx WebKit AutoLoader ${TAG}
+          ## PS5 14.xx WebKit AutoLoader {tag}
 
-          Standalone offline-capable GitHub Pages host and **PS5 14.xx WebKit AutoLoader ELF** for **PS5 14.00 &ndash; 14.40** powered by **ElNino** + **elfldr** + **Payload Manager**.
+          Clean v1.0.6 rebuild powered directly by upstream **BreadJS ElNino** (`14.00 - 14.42`) for the AutoStart URL host and **eymenhuda / itsPLK `elnino-autoloader`** for the standalone Home Screen AutoLoader ELF.
 
           ### Downloads
-          - \`${ELF}\` &mdash; **PS5 14.xx WebKit AutoLoader ELF** (`HOST00014`): caches ElNino + \`elfldr.elf\` + \`pldmgr_v0.6.6.elf\` locally on \`127.0.0.1:18184\` via AppCache, installs the Home Screen tile, and automatically boots Payload Manager after jailbreak *(no \`kstuff\` ELF bundled yet)*
-          - \`sha256sums.txt\` &mdash; SHA-256 checksum
+          - `{elf}` &mdash; **PS5 14.xx WebKit AutoLoader ELF** (`HOST00014`, port `18184`): caches ElNino offline via AppCache, installs the Home Screen tile, and auto-launches `autoload.elf` (`elfldr` + Payload Manager) after kernel exploit *(no `kstuff` ELF bundled yet)*
+          - `sha256sums.txt` &mdash; SHA-256 checksum
 
           - **Live Host:** <https://edigax.github.io/ps5-14xx-host/>
-
-          \`\`\`
-          $(cat sha256sums.txt)
-          \`\`\`
-          EOF
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --draft=false --prerelease=false --title "$TAG" --notes-file release_notes.md
-            gh release upload "$TAG" "$ELF" sha256sums.txt --clobber
-          else
-            gh release create "$TAG" "$ELF" sha256sums.txt \
-              --target "$GITHUB_SHA" \
-              --title "$TAG" \
-              --notes-file release_notes.md
-          fi
+          """
+          pathlib.Path("release_notes.md").write_text("\n".join(line[10:] if line.startswith("          ") else line for line in notes.splitlines()) + "\n")
+          PY
+          gh release delete "$TAG" --yes || true
+          gh release create "$TAG" \
+            --title "PS5 14.xx Host ${TAG}" \
+            --notes-file release_notes.md \
+            "${ELF}" \
+            sha256sums.txt

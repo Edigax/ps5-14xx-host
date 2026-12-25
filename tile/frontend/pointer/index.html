@@ -1,192 +1,36 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PS5 14.xx WebKit AutoLoader v[[VERSION_PLACEHOLDER]]</title>
-  <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body { height: 100%; }
-    body {
-      font-family: Arial, Helvetica, sans-serif;
-      background: #041016;
-      color: #e2ecff;
-      display: -webkit-flex;
-      display: flex;
-      -webkit-align-items: center;
-      align-items: center;
-      -webkit-justify-content: center;
-      justify-content: center;
-      padding: 20px;
-    }
-    main {
-      width: 100%;
-      max-width: 480px;
-      background: #07182b;
-      border: 1px solid #155dfc;
-      border-radius: 8px;
-      padding: 22px 22px 18px;
-    }
-    .top {
-      display: -webkit-flex;
-      display: flex;
-      -webkit-justify-content: space-between;
-      justify-content: space-between;
-      -webkit-align-items: center;
-      align-items: center;
-      margin-bottom: 14px;
-    }
-    .kicker {
-      font-size: 11.5px;
-      font-weight: 700;
-      color: #34d399;
-      background: #06281e;
-      border: 1px solid #10b981;
-      padding: 4px 10px;
-      border-radius: 5px;
-    }
-    .fwChip {
-      font-size: 11.5px;
-      font-weight: 700;
-      color: #93c5fd;
-      background: #020b14;
-      border: 1px solid #155dfc;
-      padding: 4px 10px;
-      border-radius: 5px;
-    }
-    .fwChip.bad { background: #280a10; border-color: #ef4444; color: #f87171; }
-    h1 { font-size: 22px; font-weight: 700; color: #f0f7ff; }
-    .sub { margin-top: 6px; font-size: 13px; color: #94a3b8; line-height: 1.45; margin-bottom: 16px; }
-    .btnPrimary {
-      display: block;
-      width: 100%;
-      padding: 14px;
-      border-radius: 6px;
-      background: #10b981;
-      border: 1px solid #34d399;
-      color: #041016;
-      font-size: 15px;
-      font-weight: 700;
-      text-align: center;
-      text-decoration: none;
-      margin-bottom: 8px;
-    }
-    .btnPrimary:focus, .btnPrimary:hover { background: #34d399; outline: none; }
-    .btnSecondary {
-      display: block;
-      width: 100%;
-      padding: 10px;
-      border-radius: 6px;
-      background: #041016;
-      border: 1px solid #155dfc;
-      color: #e2ecff;
-      font-size: 13px;
-      font-weight: 700;
-      text-align: center;
-      text-decoration: none;
-    }
-    .btnSecondary:focus, .btnSecondary:hover { background: #0b223d; outline: none; }
-    #alreadyJb {
-      margin-top: 12px;
-      background: #020b14;
-      border: 1px solid #10b981;
-      border-radius: 6px;
-      padding: 9px 12px;
-      display: -webkit-flex;
-      display: flex;
-      -webkit-align-items: center;
-      align-items: center;
-      -webkit-justify-content: space-between;
-      justify-content: space-between;
-      gap: 8px;
-      font-size: 12px;
-      color: #34d399;
-    }
-    #alreadyJb a {
-      padding: 5px 10px;
-      border-radius: 4px;
-      background: #06281e;
-      border: 1px solid #10b981;
-      color: #34d399;
-      font-weight: 700;
-      text-decoration: none;
-      white-space: nowrap;
-    }
-    #status { margin-top: 10px; font-size: 12px; color: #f87171; text-align: center; }
-    .credits { margin-top: 14px; text-align: center; font-size: 11px; color: #64748b; }
-    [hidden] { display: none !important; }
-  </style>
-</head>
-<body>
-  <main>
-    <div class="top">
-      <span class="kicker">READY &bull; OFFLINE</span>
-      <span class="fwChip" id="fwChip">PS5 14.xx</span>
-    </div>
-    <h1>ELNINO + PAYLOAD MANAGER</h1>
-    <p class="sub">Minimal offline launcher. Runs ElNino, starts elfldr, and loads Payload Manager.</p>
+<meta charset="utf-8">
+<title>PS5 14.xx WebKit AutoLoader v[[VERSION_PLACEHOLDER]] (built [[BUILD_TIME_PLACEHOLDER]])</title>
+<body style="background:#041016;color:#e2e8f0;font:24px sans-serif;margin:10%">
+<p id="status">Loading PS5 14.xx WebKit AutoLoader...</p>
+<script>
+(function () {
+  var version = '[[VERSION_PLACEHOLDER]]';
+  var base = '/app/[[APP_DIR_PLACEHOLDER]]/';
 
-    <a class="btnPrimary" id="autoButton" href="#">Start ElNino + Payload Manager &rsaquo;</a>
-    <a class="btnSecondary" id="menuButton" href="#">Open Minimal Host Page</a>
+  var match = /PlayStation 5\/(\d+\.\d+)/.exec(navigator.userAgent);
+  var params = typeof location !== 'undefined' && location.search ? new URLSearchParams(location.search) : null;
+  var fwArg = params ? params.get('fw') : null;
+  if (!match && fwArg) {
+    match = ['PlayStation 5/' + fwArg, fwArg];
+  }
+  var fw = match ? parseFloat(match[1]) : 0;
 
-    <div id="alreadyJb" hidden>
-      <span>Already jailbroken (:8084 active)</span>
-      <a href="http://127.0.0.1:8084/">Open Payload Manager</a>
-    </div>
-    <p id="status" hidden></p>
-    <div class="credits">PS5 14.xx WebKit AutoLoader v[[VERSION_PLACEHOLDER]] by Edigax</div>
-  </main>
+  if (match && (fw < 14.00 || fw > 14.42)) {
+    document.getElementById('status').textContent = 'Unsupported firmware ' + match[1] + '.';
+    return;
+  }
 
-  <script>
-    (function () {
-      var SUPPORTED = ['14.00', '14.10', '14.20', '14.22', '14.23', '14.40'];
-      var version = '[[VERSION_PLACEHOLDER]]';
-      var base = '/app/[[APP_DIR_PLACEHOLDER]]/';
-      var fwChip = document.getElementById('fwChip');
-      var autoBtn = document.getElementById('autoButton');
-      var menuBtn = document.getElementById('menuButton');
-      var statusEl = document.getElementById('status');
-      var alreadyJb = document.getElementById('alreadyJb');
-
-      var m = /PlayStation 5\/(\d+)\.(\d+)/.exec(navigator.userAgent);
-      var params = typeof location !== 'undefined' && location.search ? new URLSearchParams(location.search) : null;
-      var fwArg = params ? params.get('fw') : null;
-      var fw = m ? (parseInt(m[1], 10) + '.' + parseInt(m[2], 16).toString(16).padStart(2, '0')) : (fwArg || '');
-
-      if (fw) {
-        fwChip.textContent = 'PS5 ' + fw;
-        if (SUPPORTED.indexOf(fw) === -1) {
-          fwChip.className = 'fwChip bad';
-          statusEl.textContent = 'Unsupported firmware ' + fw + '.';
-          statusEl.hidden = false;
-          autoBtn.style.pointerEvents = 'none';
-          autoBtn.style.opacity = '0.45';
-          menuBtn.style.pointerEvents = 'none';
-          menuBtn.style.opacity = '0.45';
-          return;
-        }
-      }
-
-      autoBtn.href = base + 'elnino.html?auto=pldmgr';
-      menuBtn.href = base + 'index.html';
-
-      fetch(base + '__complete__').then(function (r) { return r.text(); }).then(function (marker) {
-        if (marker.trim() !== version) throw new Error('incomplete');
-        autoBtn.focus();
-      }).catch(function () {
-        statusEl.textContent = 'Cache incomplete. Re-run ps5-14xx-webkit-autoloader-v' + version + '.elf.';
-        statusEl.hidden = false;
-      });
-
-      try {
-        Promise.race([
-          fetch('http://127.0.0.1:8084/', { mode: 'no-cors' }),
-          new Promise(function (_, reject) { setTimeout(reject, 800); })
-        ]).then(function () {
-          alreadyJb.hidden = false;
-        }).catch(function () {});
-      } catch (ignore) {}
-    })();
-  </script>
+  fetch(base + '__complete__').then(function (r) { return r.text(); }).then(function (marker) {
+    if (marker.trim() !== version) throw new Error('Cache incomplete');
+    var target = base + 'index.html';
+    if (fwArg) target += '?fw=' + encodeURIComponent(fwArg);
+    location.replace(target);
+  }).catch(function () {
+    document.getElementById('status').textContent = 'Cache incomplete. Run the installer again.';
+  });
+})();
+</script>
 </body>
 </html>
