@@ -33,8 +33,13 @@
 ## Setup Instructions
 
 ### 1. Run the URL Host (AutoStart — User's Guide)
-1. On your PS5 (`14.00 – 14.42`), open **Settings &rarr; Network &rarr; Set Up Internet Connection**, edit your connection, and set **Primary DNS** to a PS5 browser redirect DNS.
-2. Open **Settings &rarr; User's Guide** and navigate to **`https://edigax.github.io/ps5-14xx-host/`**.
+1. On your PS5 (`14.00 – 14.42`), open **Settings &rarr; Network &rarr; Set Up Internet Connection**, edit your connection, set **DNS Settings** to **Manual**, and set **Primary DNS** to **`45.56.67.85`** (leave **Secondary DNS** as `0.0.0.0`).
+2. Open **Settings &rarr; User's Guide** (`etawen.dev`), type **`edigax.github.io/ps5-14xx-host/`** into the URL input box, and press **Go**:
+
+<p align="center">
+  <img src="./.github/media/dns-setup.png" width="760" alt="Enter edigax.github.io/ps5-14xx-host/ in User's Guide via DNS 45.56.67.85" />
+</p>
+
 3. The host automatically detects your firmware, runs **ElNino** immediately on load, starts **`elfldr`**, and navigates to **`http://127.0.0.1:9021/?uri=...`** to launch **Payload Manager** (`pldmgr_v0.6.6.elf`).
    - *Tip: If a run fails, restart your PS5 cleanly and reload the page.*
 
