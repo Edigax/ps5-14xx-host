@@ -48,8 +48,8 @@ Once **Payload Manager** or **`elfldr` (`port 9021`)** is running on your PS5, i
 
 1. Download **`ps5-14xx-webkit-autoloader-v1.0.6.elf`** from [**Releases**](https://github.com/Edigax/ps5-14xx-host/releases/latest).
 2. Send or launch **`ps5-14xx-webkit-autoloader-v1.0.6.elf`** via Payload Manager (USB) or `elfldr` (`port 9021`).
-3. Wait for the local installer page (`http://127.0.0.1:18184/`) to cache ElNino offline (`100%`), write `/data/elnino_autoloader/autoload.elf`, and register **`PS5 14.xx WebKit AutoLoader`** (`HOST00014`) on your Home Screen.
-4. **Reboot once**, disconnect from the internet, and launch **`PS5 14.xx WebKit AutoLoader`** from the Home Screen to run ElNino + `autoload.elf` (`elfldr` + Payload Manager) completely offline.
+3. Wait for the local installer page (`http://127.0.0.1:18184/`) to cache ElNino offline (`100%`), write `/data/elnino_autoloader/autoload.elf`, and register **`PS5 14.xx JB`** (`HOST00014`) on your Home Screen.
+4. **Reboot once**, disconnect from the internet, and launch **`PS5 14.xx JB`** from the Home Screen to run ElNino + `autoload.elf` (`elfldr` + Payload Manager) completely offline.
 
 ---
 
