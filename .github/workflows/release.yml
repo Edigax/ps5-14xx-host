@@ -39,26 +39,30 @@ jobs:
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
+      - name: Build PC DNS/HTTPS Host script & icon
+        run: |
+          VERSION="${{ steps.meta.outputs.version }}"
+          PY="ps5-14xx-host-v${VERSION}.py"
+          python3 tools/build_pc_host.py --version "${VERSION}" --output "./${PY}"
+          test -s "./${PY}"
+          test -s "./tile/assets/icon.ico"
+
       - name: Build PS5 Payload SDK Docker image
         run: |
           docker build -t ps5-webkit-autoloader-sdk \
             -f tile/third_party/ps5-webkit-remote-loader/Dockerfile.sdk \
             tile/third_party/ps5-webkit-remote-loader
 
-      - name: Build WebKit AutoLoader ELF & PC Host script
+      - name: Build WebKit AutoLoader ELF
         run: |
           VERSION="${{ steps.meta.outputs.version }}"
           ELF="ps5-14xx-webkit-autoloader-v${VERSION}.elf"
-          PY="ps5-14xx-host-v${VERSION}.py"
 
           docker run --rm -e BUILD_TYPE=stable -v "${{ github.workspace }}/tile:/src" -w /src \
             ps5-webkit-autoloader-sdk make clean all
 
           cp tile/installer.elf "./${ELF}"
-          python3 tools/build_pc_host.py --version "${VERSION}" --output "./${PY}"
           test -s "./${ELF}"
-          test -s "./${PY}"
-          test -s "./tile/assets/icon.ico"
 
       - name: Upload Linux build artifacts
         uses: actions/upload-artifact@v4

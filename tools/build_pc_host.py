@@ -59,15 +59,17 @@ def generate_server_cert():
                 f"subjectAltName = DNS:{CERT_TARGET},DNS:*.playstation.net\n"
                 "basicConstraints = critical, CA:FALSE\n"
             )
-        subprocess.run(
+        proc = subprocess.run(
             [
                 "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
                 "-days", "3650", "-sha256", "-keyout", key, "-out", cert,
                 "-config", conf,
             ],
-            check=True,
             capture_output=True,
+            text=True,
         )
+        if proc.returncode != 0:
+            raise RuntimeError(f"openssl failed ({proc.returncode}): {proc.stderr or proc.stdout}")
         return pathlib.Path(cert).read_text(encoding="ascii"), pathlib.Path(key).read_text(encoding="ascii")
 
 
