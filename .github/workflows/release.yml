@@ -133,9 +133,9 @@ jobs:
 
           sha256sum "$ELF" "$PY" "$EXE" > sha256sums.txt
 
-          for OLD in $(gh release list --limit 50 --json tagName --jq '.[].tagName'); do
+          for OLD in $(gh release list --repo "$GITHUB_REPOSITORY" --limit 50 --json tagName --jq '.[].tagName'); do
             if [ "$OLD" != "$TAG" ]; then
-              gh release delete "$OLD" --yes --cleanup-tag || true
+              gh release delete "$OLD" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
             fi
           done
           python3 - <<PY
@@ -160,8 +160,10 @@ jobs:
           """
           pathlib.Path("release_notes.md").write_text("\n".join(line[10:] if line.startswith("          ") else line for line in notes.splitlines()) + "\n")
           PY
-          gh release delete "$TAG" --yes || true
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes || true
           gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
             --title "PS5 14.xx Host ${TAG}" \
             --notes-file release_notes.md \
             "${ELF}" \
