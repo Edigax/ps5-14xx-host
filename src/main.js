@@ -9,6 +9,7 @@ window.onerror = function (message, source, line, column, error) {
   }
 
   logger.error(msg);
+  set_progress(100, 'An error occurred. See the log above.', 'error');
   return true;
 };
 
@@ -22,6 +23,7 @@ window.onunhandledrejection = function (event) {
   }
 
   logger.error(msg);
+  set_progress(100, 'An error occurred. See the log above.', 'error');
 };
 //#endregion
 
@@ -35,8 +37,6 @@ const CACHE_TAG = String(Date.now());
 // the (possibly broken) host the page is served on.
 const CHAIN_BASE = (function () {
   const self = document.currentScript && document.currentScript.src;
-  // Strip the trailing "src/main.js" (and any query string) to get the root
-  // that contains the src/ directory.
   const m = self && self.match(/^(.*\/)src\/main\.js(?:\?.*)?$/);
   return m ? m[1] : '';
 })();
@@ -74,8 +74,38 @@ function load_script(src) {
 }
 //#endregion
 
+//#region UI Progress (coarse milestones only; no DOM observer during FontRanges)
+let _progress = 0;
+
+function set_progress(pct, message, state) {
+  try {
+    const bar = document.getElementById('progressBar');
+    const label = document.getElementById('progressLabel');
+    const container = document.getElementById('progressContainer');
+    if (typeof pct === 'number') {
+      _progress = Math.max(_progress, Math.min(100, pct));
+      if (bar) bar.style.width = _progress + '%';
+      if (container) container.setAttribute('aria-valuenow', String(_progress));
+    }
+    if (label && message) label.textContent = message;
+    if (container && state) container.setAttribute('data-state', state);
+  } catch (ignore) {}
+}
+
+function show_firmware(fw, supported) {
+  try {
+    const el = document.getElementById('hud-fw');
+    if (!el) return;
+    el.textContent = `FW ${fw} (${supported ? 'Supported' : 'Unsupported'})`;
+    el.classList.remove('fw-ok', 'fw-bad');
+    el.classList.add(supported ? 'fw-ok' : 'fw-bad');
+  } catch (ignore) {}
+}
+//#endregion
+
 //#region Bootstrap
 async function main() {
+  set_progress(5, 'Loading core runtime...', 'running');
   await load_script('src/core.js');
   logger.init();
 
@@ -85,7 +115,6 @@ async function main() {
 
   if (version.console !== 5) throw new Error(`Unsupported console ${version.console}`);
 
-  // Autodetect firmware, show it under the brand, and gate on the supported list.
   const fw_supported =
     typeof SUPPORTED_FIRMWARES !== 'undefined' && SUPPORTED_FIRMWARES.indexOf(FW_VERSION) !== -1;
   show_firmware(FW_VERSION, fw_supported);
@@ -95,11 +124,12 @@ async function main() {
       typeof SUPPORTED_FIRMWARES !== 'undefined' ? SUPPORTED_FIRMWARES.join(', ') : '(none)';
     logger.info(`Firmware ${FW_VERSION} is not supported by ElNino.`);
     logger.info(`Supported firmwares: ${list}.`);
-    set_status('Unsupported firmware');
+    set_progress(100, `Unsupported firmware ${FW_VERSION}`, 'error');
     return;
   }
 
   logger.info(`Detected PS5 firmware ${FW_VERSION} — supported.`);
+  set_progress(15, `Loading offsets & modules for PS5 ${FW_VERSION}...`, 'running');
 
   await load_script(`src/firmware/offsets/${FW_VERSION}.js`);
   if (typeof OFFSETS === 'undefined' || OFFSETS.firmware !== FW_VERSION) {
@@ -118,83 +148,47 @@ async function main() {
   await load_script('src/firmware/impl.js');
   await load_script('src/webkit/arw.js');
   const bootScript = /(?:\?|&)(?:full|debug|slow)=1\b/.test(window.location.search)
- ? 'src/native/boot.original.js'
- : 'src/native/boot.fast.js';
- await load_script(bootScript);
+    ? 'src/native/boot.original.js'
+    : 'src/native/boot.fast.js';
+  await load_script(bootScript);
   await load_script('src/native/rop.js');
   await load_script('src/native/call.js');
   await load_script('src/native/arena.js');
   await load_script('src/userland.js');
   await load_script('src/webkit/fontranges-entry.js');
 
+  set_progress(30, 'Running ElNino WebKit & kernel exploit...', 'running');
   const result = await fontranges_main();
 
   if (!result.ok) {
     logger.error(`verdict: ${result.verdict}`);
+    set_progress(100, 'Exploit failed — restart PS5 and retry.', 'error');
     return;
   }
 
-  show_success();
   logger.info(`pid = ${result.verdict}`);
+  set_progress(90, 'ELF loader ready — starting Payload Manager...', 'running');
 
   // Chain is done and elfldr is up on 127.0.0.1:9021. Auto-load the Payload
-  // Manager the same way the working button does: a TOP-LEVEL NAVIGATION to
-  // elfldr's ?uri endpoint (NOT XHR -- a navigation to http://127.0.0.1 is not
-  // mixed-content-blocked, so this works from https/GitHub too). elfldr
-  // downloads + spawns pldmgr itself. We wait a moment so elfldr has bound 9021.
+  // Manager via TOP-LEVEL NAVIGATION to elfldr's ?uri endpoint.
   try {
-    // NOTE: must be an UNCOMPRESSED host. GitHub Pages (and many CDNs) gzip
-    // this .elf (Content-Encoding: gzip), which elfldr's sceHttp fetch cannot
-    // handle -- it mallocs Content-Length (the COMPRESSED size) and reads gzip
-    // bytes, so the ELF is corrupt/truncated. raw.githubusercontent.com serves
-    // it raw: application/octet-stream, real Content-Length, no gzip, 200 direct
-    // (no redirect). Change the owner/repo/branch here if you fork or rename.
     const pmUrl = 'https://raw.githubusercontent.com/Edigax/ps5-14xx-host/main/payloads/pldmgr_v0.6.6.elf';
     const dest = 'http://127.0.0.1:9021/?uri=' + encodeURIComponent(pmUrl);
     logger.info('');
-    logger.info('=== Jailbreak complete — loading PS5 Payload Manager v0.6.6 now… ===');
+    logger.info('=== Jailbreak complete — loading PS5 Payload Manager v0.6.6 now... ===');
     logger.info(`via elfldr: ${dest}`);
-    setTimeout(() => { try { window.location.href = dest; } catch (e) {} }, 3000);
+    setTimeout(() => {
+      set_progress(100, 'Payload Manager launched.', 'done');
+      try { window.location.href = dest; } catch (e) {}
+    }, 3000);
   } catch (e) {
     logger.error(`pldmgr autoload: ${(e && e.message) || e}`);
+    set_progress(100, 'Failed to launch Payload Manager.', 'error');
   }
 }
 //#endregion
 
-//#region Firmware UI
-// Shows the autodetected firmware under the brand line and colours it by support.
-function show_firmware(fw, supported) {
-  try {
-    const el = document.getElementById('fw-detect');
-    if (!el) return;
-    el.textContent = `PS5 firmware ${fw} — ${supported ? 'supported' : 'not supported'}`;
-    el.classList.remove('fw-ok', 'fw-bad');
-    el.classList.add(supported ? 'fw-ok' : 'fw-bad');
-    el.hidden = false;
-  } catch (ignore) {}
-}
-
-// Updates the console status pill (e.g. "Ready" -> "Unsupported firmware").
-function set_status(text) {
-  try {
-    const t = document.getElementById('status-text');
-    if (t) t.textContent = text;
-  } catch (ignore) {}
-}
-
-// Shown once when the chain succeeds: a success banner at the bottom (the green
-// twin of the red restart banner) telling the user the jailbreak is done.
-function show_success() {
-  try {
-    const el = document.getElementById('success-banner');
-    if (el) {
-      el.innerHTML =
-        '\uD83C\uDFC4 <strong>Jailbreak complete!</strong> ElNino rode the wave all the way in &mdash; your PS5 is yours now. Go have some fun. \uD83E\uDD19';
-      el.hidden = false;
-    }
-    set_status('Jailbroken');
-  } catch (ignore) {}
-}
-//#endregion
-
-main().catch((error) => logger.error((error && error.stack) || error));
+main().catch((error) => {
+  logger.error((error && error.stack) || error);
+  set_progress(100, 'An error occurred. See the log above.', 'error');
+});

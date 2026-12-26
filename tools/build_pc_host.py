@@ -39,7 +39,7 @@ KEY_PLACEHOLDER = KEY_MARKER + '\nSSL_KEY_PEM = ""'
 def read_default_version() -> str:
     txt = WKALI_H.read_text(encoding="utf-8")
     m = re.search(r'#define\s+WKAL_VERSION\s+"([^"]+)"', txt)
-    return m.group(1) if m else "1.0.6"
+    return m.group(1) if m else "1.0.8"
 
 
 def generate_server_cert():

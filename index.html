@@ -1,61 +1,42 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="UTF-8" />
+    <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#041016" />
+    <meta name="theme-color" content="#0f172a" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <title>PS5 14.xx Host — ElNino AutoStart</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
-    <main class="page">
-      <header class="intro">
-        <div class="brand-row">
-          <img class="project-logo" src="project-logo.png" alt="PS5 14.xx Host" />
-          <div class="brand-copy">
-            <h1>PS5 14.xx Host</h1>
-            <p class="creators">by <strong>Edigax</strong> &bull; ElNino by <strong>BreadJS</strong>, <strong>Ascend</strong> &amp; <strong>GK1899</strong></p>
-            <p class="fw-detect" id="fw-detect" aria-live="polite" hidden>Detecting firmware…</p>
-          </div>
-        </div>
-        <div class="credits-area">
-          <div class="credits" aria-label="Credits">
-            <p><strong>ElNino</strong> &mdash; 14.00–14.42 WebKit &amp; Kernel Chain</p>
-            <p><strong>SSN (Jaden Miller)</strong> &mdash; FontRanges userland R/W</p>
-            <p><strong>john-tornblom &amp; itsPLK</strong> &mdash; elfldr + Payload Manager</p>
-          </div>
-          <aside class="community-thanks" aria-label="Version and mode">
-            <strong>v1.0.7 AutoStart</strong>
-            <span>Runs ElNino &rarr; elfldr &rarr; Payload Manager.</span>
-          </aside>
-        </div>
-      </header>
+    <div id="hud">
+      <div id="hud-fw">FW --</div>
+    </div>
 
-      <section class="console" aria-label="Jailbreak logs">
-        <div class="console-header">
-          <div class="console-heading">
-            <span class="console-icon" aria-hidden="true">&gt;_</span>
-            <h2>Logs</h2>
-          </div>
-          <span class="console-status"><span class="status-dot" id="status-dot"></span><span id="status-text">Ready</span></span>
-        </div>
-        <div class="log-output" id="log-output" role="log" aria-live="polite" aria-relevant="additions">
-          <pre id="console"></pre>
-        </div>
-        <div class="console-footer"><span>PS5 14.xx AUTOSTART CONSOLE</span><span id="log-count">native bootstrap</span></div>
-      </section>
+    <main id="loader">
+      <div id="brandRow">
+        <img class="project-logo" src="project-logo.png" alt="PS5 14.xx Host" />
+        <span class="brand-title">PS5 14.xx Host</span>
+        <span class="brand-sub">&bull; ElNino 14.00&ndash;14.42 AutoStart</span>
+      </div>
 
-      <p id="success-banner" class="success-banner" role="status" hidden></p>
+      <pre id="console" role="log" aria-live="polite" aria-relevant="additions"></pre>
 
-      <p id="restart-banner" class="restart-banner" role="alert" hidden>
-        &#9888; Something failed &mdash; please <strong>restart your PS5</strong> and reload this page to try again.
+      <div id="progressContainer" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-state="running">
+        <div id="progressBar"></div>
+        <div id="progressLabel">Initializing...</div>
+      </div>
+
+      <p id="restart-banner" hidden>
+        Something failed &mdash; restart your PS5 and reload this page to try again.
       </p>
     </main>
 
-    <!-- Native bootstrap: load the modular src/ chain entry. src/main.js loads
-         src/core.js (the logger that writes to #console above) and the rest of the
-         chain, then runs fontranges_main(). All on-screen output goes through #console. -->
+    <div id="footer">
+      <div id="buildInfo">PS5 14.xx Host v1.0.8 by Edigax &bull; ElNino by BreadJS, Ascend &amp; GK1899</div>
+      <div id="sourceInfo"><a id="sourceLink" href="https://github.com/Edigax/ps5-14xx-host">github.com/Edigax/ps5-14xx-host</a></div>
+    </div>
+
     <script>
       (function () {
         const FALLBACK = 'https://edigax.github.io/ps5-14xx-host/src/main.js';

@@ -9,6 +9,7 @@ window.onerror = function (message, source, line, column, error) {
   }
 
   logger.error(msg);
+  set_progress(100, 'An error occurred. See the log above.', 'error');
   return true;
 };
 
@@ -22,29 +23,14 @@ window.onunhandledrejection = function (event) {
   }
 
   logger.error(msg);
+  set_progress(100, 'An error occurred. See the log above.', 'error');
 };
 //#endregion
 
 //#region Loader
 const LOAD_TIMEOUT_MS = 15000;
-const CACHE_TAG = String(Date.now());
-
-// Base URL for the rest of the src/ chain. Derived from where main.js itself
-// was loaded from, so if index.html fell back to the GitHub Pages copy of
-// main.js, its dependencies are pulled from the same origin rather than from
-// the (possibly broken) host the page is served on.
-const CHAIN_BASE = (function () {
-  const self = document.currentScript && document.currentScript.src;
-  // Strip the trailing "src/main.js" (and any query string) to get the root
-  // that contains the src/ directory.
-  const m = self && self.match(/^(.*\/)src\/main\.js(?:\?.*)?$/);
-  return m ? m[1] : '';
-})();
 
 function load_script(src) {
-  if (CHAIN_BASE && src.indexOf('://') === -1) {
-    src = CHAIN_BASE + src;
-  }
   return new Promise((resolve, reject) => {
     const script = document.createElement('script');
     const timer = setTimeout(() => {
@@ -59,8 +45,7 @@ function load_script(src) {
       script.remove();
     }
 
-    // Keep the URL exactly as written: the offline AppCache manifest keys
-    // include the query string, so cache-busting `?v=` URLs would miss it.
+    // Keep exact URL (no ?v= query string) so offline AppCache hits every module.
     script.src = src;
     script.onload = () => {
       cleanup();
@@ -76,11 +61,40 @@ function load_script(src) {
 }
 //#endregion
 
+//#region UI Progress (coarse milestones only; no DOM observer during FontRanges)
+let _progress = 0;
+
+function set_progress(pct, message, state) {
+  try {
+    const bar = document.getElementById('progressBar');
+    const label = document.getElementById('progressLabel');
+    const container = document.getElementById('progressContainer');
+    if (typeof pct === 'number') {
+      _progress = Math.max(_progress, Math.min(100, pct));
+      if (bar) bar.style.width = _progress + '%';
+      if (container) container.setAttribute('aria-valuenow', String(_progress));
+    }
+    if (label && message) label.textContent = message;
+    if (container && state) container.setAttribute('data-state', state);
+  } catch (ignore) {}
+}
+
+function show_firmware(fw, supported) {
+  try {
+    const el = document.getElementById('hud-fw');
+    if (!el) return;
+    el.textContent = `FW ${fw}`;
+    el.classList.remove('fw-ok', 'fw-bad');
+    el.classList.add(supported ? 'fw-ok' : 'fw-bad');
+  } catch (ignore) {}
+}
+//#endregion
+
 //#region Bootstrap
 async function main() {
+  set_progress(5, 'Loading core runtime...', 'running');
   await load_script('src/core.js');
   logger.init();
-  mark_time('main: start');
 
   version.init();
 
@@ -88,7 +102,6 @@ async function main() {
 
   if (version.console !== 5) throw new Error(`Unsupported console ${version.console}`);
 
-  // Autodetect firmware, show it under the brand, and gate on the supported list.
   const fw_supported =
     typeof SUPPORTED_FIRMWARES !== 'undefined' && SUPPORTED_FIRMWARES.indexOf(FW_VERSION) !== -1;
   show_firmware(FW_VERSION, fw_supported);
@@ -98,11 +111,12 @@ async function main() {
       typeof SUPPORTED_FIRMWARES !== 'undefined' ? SUPPORTED_FIRMWARES.join(', ') : '(none)';
     logger.info(`Firmware ${FW_VERSION} is not supported by ElNino.`);
     logger.info(`Supported firmwares: ${list}.`);
-    set_status('Unsupported firmware');
+    set_progress(100, `Unsupported firmware ${FW_VERSION}`, 'error');
     return;
   }
 
   logger.info(`Detected PS5 firmware ${FW_VERSION} — supported.`);
+  set_progress(15, `Loading offsets & modules for PS5 ${FW_VERSION}...`, 'running');
 
   await load_script(`src/firmware/offsets/${FW_VERSION}.js`);
   if (typeof OFFSETS === 'undefined' || OFFSETS.firmware !== FW_VERSION) {
@@ -126,89 +140,50 @@ async function main() {
   await load_script('src/native/arena.js');
   await load_script('src/userland.js');
   await load_script('src/webkit/fontranges-entry.js');
-  mark_time('main: scripts loaded');
 
+  set_progress(30, 'Running ElNino WebKit & kernel exploit...', 'running');
   const result = await fontranges_main();
-  mark_time('main: chain returned');
 
   if (!result.ok) {
     logger.error(`verdict: ${result.verdict}`);
+    set_progress(100, 'Exploit failed — restart PS5 and retry.', 'error');
     return;
   }
 
-  show_success();
   logger.info(`pid = ${result.verdict}`);
+  set_progress(90, 'ELF loader ready — starting autoloader...', 'running');
 
-  // Chain is done and elfldr is up on 127.0.0.1:9021. Hand it the autoloader
-  // payload with a TOP-LEVEL NAVIGATION to elfldr's ?uri endpoint (not XHR: a
-  // navigation to http://127.0.0.1 is not mixed-content-blocked, and elfldr's
-  // sceHttp fetch then downloads + spawns the ELF itself). The payload looks
-  // for ps5_autoloader/autoload.txt on USB or /data and otherwise starts
-  // Payload Manager.
+  // Chain is done and elfldr is up on 127.0.0.1:9021. Hand off via TOP-LEVEL
+  // NAVIGATION to elfldr's ?uri endpoint using the offline payload installed
+  // at /data/elnino_autoloader/autoload.elf.
   try {
-    // Diagnostic switches: ?noautoload=1 (or ?nopld=1) skips the handoff and
-    // leaves the console on this page; ?autoloaddelay=<ms> changes the wait
-    // (default 3000); ?autoload=<url> overrides the payload ELF URL.
     const params = new URLSearchParams(window.location.search || '');
     if (params.get('noautoload') === '1' || params.get('nopld') === '1') {
       logger.info('Autoload skipped (?noautoload=1) - console stays on this page.');
-      set_status('Jailbroken (autoload skipped)');
+      set_progress(100, 'Jailbroken (autoload skipped).', 'done');
       return;
     }
     const delayRaw = params.get('autoloaddelay') || params.get('plddelay') || '';
     const delayMatch = /^(\d+)$/.exec(delayRaw);
     const delay = delayMatch ? Math.max(0, Math.min(60000, Number(delayMatch[1]))) : 3000;
-    // The installer writes the bundled unified autoloader (with Payload
-    // Manager NG embedded) to internal storage, so handoff is fully offline.
-    // elfldr's ?uri= endpoint accepts file:/ paths.
     const defaultUrl = 'file:/data/elnino_autoloader/autoload.elf';
     const payloadUrl = params.get('autoload') || defaultUrl;
     const dest = 'http://127.0.0.1:9021/?uri=' + encodeURIComponent(payloadUrl);
     logger.info('');
-    logger.info('=== Jailbreak complete - starting autoloader payload now ===');
+    logger.info('=== Jailbreak complete — starting offline autoloader now... ===');
     logger.info(`via elfldr: ${dest}`);
-    set_status('Starting autoloader...');
-    setTimeout(() => { try { window.location.href = dest; } catch (e) {} }, delay);
+    setTimeout(() => {
+      set_progress(100, 'Autoload finished.', 'done');
+      try { window.location.href = dest; } catch (e) {}
+    }, delay);
   } catch (e) {
     logger.error(`autoload: ${(e && e.message) || e}`);
+    set_progress(100, 'Autoload failed. See the log above.', 'error');
   }
 }
 //#endregion
 
-//#region Firmware UI
-// Shows the autodetected firmware under the brand line and colours it by support.
-function show_firmware(fw, supported) {
-  try {
-    const el = document.getElementById('fw-detect');
-    if (!el) return;
-    el.textContent = `PS5 firmware ${fw} — ${supported ? 'supported' : 'not supported'}`;
-    el.classList.remove('fw-ok', 'fw-bad');
-    el.classList.add(supported ? 'fw-ok' : 'fw-bad');
-    el.hidden = false;
-  } catch (ignore) {}
-}
-
-// Updates the console status pill (e.g. "Ready" -> "Unsupported firmware").
-function set_status(text) {
-  try {
-    const t = document.getElementById('status-text');
-    if (t) t.textContent = text;
-  } catch (ignore) {}
-}
-
-// Shown once when the chain succeeds: a success banner at the bottom (the green
-// twin of the red restart banner) telling the user the jailbreak is done.
-function show_success() {
-  try {
-    const el = document.getElementById('success-banner');
-    if (el) {
-      el.textContent =
-        'Jailbreak complete! ElNino rode the wave all the way in — your PS5 is yours now. Go have some fun.';
-      el.hidden = false;
-    }
-    set_status('Jailbroken');
-  } catch (ignore) {}
-}
-//#endregion
-
-main().catch((error) => logger.error((error && error.stack) || error));
+main().catch((error) => {
+  logger.error((error && error.stack) || error);
+  set_progress(100, 'An error occurred. See the log above.', 'error');
+});

@@ -649,7 +649,6 @@ function make_face_carrier(id) {
 }
 
 function init_fontface() {
-  mark_time('arw: init_fontface start');
   for (let pg = 0; pg < STREAM_PAIR_COUNT; pg++) {
     const canvas = document.createElement('canvas');
     canvas.width = 0;
@@ -714,7 +713,6 @@ function init_fontface() {
     get: function () {
       if (then_getter_fired || terminal) return undefined;
       then_getter_fired = true;
-      mark_time('arw: then getter fired');
       const then_face = this;
       try {
         style_element.parentNode.removeChild(style_element);
@@ -735,7 +733,6 @@ function init_fontface() {
         carrier_contexts[t].save();
         carrier_contexts[t].lineWidth = 2;
       }
-      mark_time('arw: face+string spray built');
 
       return function (resolve, reject) {
         if (then_job_executed || terminal) {
@@ -837,7 +834,6 @@ function init_fontface() {
             'MIX_DONE',
             `strings=${spray_strings.length}|copies=${STREAM_PAIR_COUNT}|order=S,D|thenJob=1|stages=12|stringBase=0x${hex64(early_plans.string.alloc_base)}|dashBase=0x${hex64(early_plans.dash.alloc_base)}`,
           );
-        mark_time('arw: then job (winner+plan) done');
         try {
           if (typeof resolve === 'function') resolve(then_face);
           else early_error = early_error || 'THENABLE_NO_RESOLVE';
@@ -1074,7 +1070,6 @@ function drop_calibration_client() {
 
 function run_calibration() {
   if (terminal) return;
-  mark_time('arw: calibration start');
   if (!controls_valid()) {
     verdict('INVALID_CONTROL_PRE_CAL', 'fail');
     return;
@@ -1178,7 +1173,6 @@ function run_calibration() {
     'SPLIT_TARGET',
     `branch=${branch}|calIndex=${idx}|chunk=0x${hex64(victim_table - (victim_table % CHUNK_SIZE))}|packedProperties=0x${hex64(plan.packed_properties)}|packedSource=0x${hex64(plan.packed_source)}|allocBase=0x${hex64(plan.alloc_base)}|graphBase=0x${hex64(plan.bases[0])}|postChecks=72`,
   );
-  mark_time('arw: calibration done');
   run_preplaced_graph(idx, plan);
 }
 
@@ -1574,7 +1568,6 @@ function run_preplaced_graph(idx, plan) {
     verdict('PACKED_MARKER_MISMATCH|expected=' + hex_bytes(marker_expected) + '|read=' + hex_bytes(decoded_3), 'fail');
     return;
   }
-  mark_time('arw: self-read done, handoff -> native');
   boot_native_stage({
     backing: backing,
     weak_face: weak_face,

@@ -1,11 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <defs>
-    <radialGradient id="bgGrad" cx="50%" cy="42%" r="68%">
-      <stop offset="0%" stop-color="#132548"/>
-      <stop offset="65%" stop-color="#091326"/>
-      <stop offset="100%" stop-color="#040812"/>
-    </radialGradient>
     <linearGradient id="accentGrad" gradientUnits="userSpaceOnUse" x1="0" y1="150" x2="0" y2="300">
       <stop offset="0%" stop-color="#67e8f9"/>
       <stop offset="50%" stop-color="#38bdf8"/>
@@ -16,48 +11,39 @@
       <stop offset="65%" stop-color="#050c1a" stop-opacity="0.45"/>
       <stop offset="100%" stop-color="#050c1a" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="pillGrad" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#1d4ed8"/>
-      <stop offset="100%" stop-color="#0284c7"/>
-    </linearGradient>
     <clipPath id="globeClip">
       <circle cx="256" cy="221" r="166"/>
     </clipPath>
   </defs>
 
-  <rect width="512" height="512" rx="88" ry="88" fill="url(#bgGrad)"/>
-  <circle cx="256" cy="221" r="205" fill="#1d4ed8" opacity="0.10"/>
+  <g transform="translate(256, 256) scale(1.18) translate(-256, -221)">
+    <circle cx="256" cy="221" r="205" fill="#0d1b38"/>
 
-  <g clip-path="url(#globeClip)" fill="none" stroke="#38bdf8" stroke-linecap="round">
-    <circle cx="256" cy="221" r="166" fill="#071122" fill-opacity="0.58" stroke="none"/>
-    <ellipse cx="256" cy="221" rx="79.68" ry="166" stroke-width="6.5" opacity="0.24"/>
-    <ellipse cx="256" cy="221" rx="132.8" ry="166" stroke-width="5.5" opacity="0.15"/>
-    <line x1="256" y1="55" x2="256" y2="387" stroke-width="5.5" opacity="0.16"/>
-    <line x1="90" y1="221" x2="422" y2="221" stroke-width="6.5" opacity="0.22"/>
-    <line x1="90" y1="140.52" x2="422" y2="140.52" stroke-width="6" opacity="0.18"/>
-    <line x1="90" y1="301.48" x2="422" y2="301.48" stroke-width="6" opacity="0.18"/>
+    <g clip-path="url(#globeClip)" fill="none" stroke="#38bdf8" stroke-linecap="round">
+      <circle cx="256" cy="221" r="166" fill="#071122" fill-opacity="0.75" stroke="none"/>
+      <ellipse cx="256" cy="221" rx="79.68" ry="166" stroke-width="6.5" opacity="0.28"/>
+      <ellipse cx="256" cy="221" rx="132.8" ry="166" stroke-width="5.5" opacity="0.18"/>
+      <line x1="256" y1="55" x2="256" y2="387" stroke-width="5.5" opacity="0.20"/>
+      <line x1="90" y1="221" x2="422" y2="221" stroke-width="6.5" opacity="0.26"/>
+      <line x1="90" y1="140.52" x2="422" y2="140.52" stroke-width="6" opacity="0.22"/>
+      <line x1="90" y1="301.48" x2="422" y2="301.48" stroke-width="6" opacity="0.22"/>
+    </g>
+    <circle cx="256" cy="221" r="166" fill="none" stroke="url(#accentGrad)" stroke-width="8" opacity="0.75"/>
+
+    <ellipse cx="256" cy="221" rx="158" ry="96" fill="url(#haloGrad)"/>
+
+    <polyline points="158,173 110,221 158,269" fill="none" stroke="#38bdf8" stroke-width="34" stroke-linecap="round" stroke-linejoin="round" opacity="0.18"/>
+    <polyline points="354,173 402,221 354,269" fill="none" stroke="#38bdf8" stroke-width="34" stroke-linecap="round" stroke-linejoin="round" opacity="0.18"/>
+
+    <polyline points="158,173 110,221 158,269" fill="none" stroke="url(#accentGrad)" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+    <polyline points="354,173 402,221 354,269" fill="none" stroke="url(#accentGrad)" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <g fill="#f8fafc" transform="translate(-3, 0)">
+      <path d="M 207,162 L 231,162 L 231,280 L 205,280 L 205,191 L 187,204 L 187,178 Z"/>
+      <path fill-rule="evenodd" d="
+        M 289,162 L 315,162 L 315,236 L 327,236 L 327,258 L 315,258 L 315,280 L 290,280 L 290,258 L 244,258 L 244,237 Z
+        M 290,192 L 266,236 L 290,236 Z
+      "/>
+    </g>
   </g>
-  <circle cx="256" cy="221" r="166" fill="none" stroke="url(#accentGrad)" stroke-width="8" opacity="0.65"/>
-
-  <ellipse cx="256" cy="221" rx="158" ry="96" fill="url(#haloGrad)"/>
-
-  <!-- Layered soft glow behind chevrons (renderer-portable across rsvg-convert & qlmanage) -->
-  <polyline points="158,173 110,221 158,269" fill="none" stroke="#38bdf8" stroke-width="34" stroke-linecap="round" stroke-linejoin="round" opacity="0.18"/>
-  <polyline points="354,173 402,221 354,269" fill="none" stroke="#38bdf8" stroke-width="34" stroke-linecap="round" stroke-linejoin="round" opacity="0.18"/>
-
-  <!-- Mirror-symmetric 45-degree chevrons -->
-  <polyline points="158,173 110,221 158,269" fill="none" stroke="url(#accentGrad)" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
-  <polyline points="354,173 402,221 354,269" fill="none" stroke="url(#accentGrad)" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
-
-  <!-- Custom geometric vector "14" -->
-  <g fill="#f8fafc" transform="translate(-3, 0)">
-    <path d="M 207,162 L 231,162 L 231,280 L 205,280 L 205,191 L 187,204 L 187,178 Z"/>
-    <path fill-rule="evenodd" d="
-      M 289,162 L 315,162 L 315,236 L 327,236 L 327,258 L 315,258 L 315,280 L 290,280 L 290,258 L 244,258 L 244,237 Z
-      M 290,192 L 266,236 L 290,236 Z
-    "/>
-  </g>
-
-  <rect x="156" y="411" width="200" height="46" rx="23" fill="url(#pillGrad)" stroke="#67e8f9" stroke-width="3.5"/>
-  <text x="258.25" y="442" text-anchor="middle" font-family="Liberation Sans, DejaVu Sans, Arial, sans-serif" font-weight="800" font-size="23" fill="#ffffff" letter-spacing="4.5">WEBKIT</text>
 </svg>

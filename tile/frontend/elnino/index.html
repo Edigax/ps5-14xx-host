@@ -1,66 +1,40 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="UTF-8" />
+    <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#041016" />
+    <meta name="theme-color" content="#0f172a" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
-    <title>PS5 14.xx JB — Offline 14.00 - 14.42</title>
+    <title>PS5 14.xx JB</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
-    <main class="page">
-      <header class="intro">
-        <div class="brand-row">
-          <img class="project-logo" src="project-logo.png" alt="PS5 14.xx JB" />
-          <div class="brand-copy">
-            <h1>PS5 14.xx <span class="fork-title">JB</span></h1>
-            <p class="creators">by <strong>Edigax</strong> &bull; ElNino by <strong>BreadJS</strong>, <strong>Ascend</strong> &amp; <strong>GK1899</strong></p>
-            <p class="fw-detect" id="fw-detect" aria-live="polite" hidden>Detecting firmware…</p>
-          </div>
-        </div>
-        <div class="credits-area">
-          <div class="credits" aria-label="Credits">
-            <p><strong>eymenhuda &amp; itsPLK</strong> &mdash; Offline tile autoloader</p>
-            <p><strong>SSN (Jaden Miller)</strong> &mdash; FontRanges userland R/W</p>
-            <p><strong>john-tornblom</strong> &mdash; elfldr bootstrap</p>
-          </div>
-          <aside class="community-thanks" aria-label="Offline status">
-            <strong>100% Offline Tile</strong>
-            <span>Runs ElNino &rarr; elfldr &rarr; Payload Manager.</span>
-          </aside>
-        </div>
-      </header>
+    <div id="hud">
+      <div id="hud-fw">FW --</div>
+    </div>
 
-      <section class="console" aria-label="Jailbreak logs">
-        <div class="console-header">
-          <div class="console-heading">
-            <span class="console-icon" aria-hidden="true">&gt;_</span>
-            <h2>Logs</h2>
-          </div>
-          <span class="console-status"><span class="status-dot" id="status-dot"></span><span id="status-text">Ready</span></span>
-        </div>
-        <div class="log-output" id="log-output" role="log" aria-live="polite" aria-relevant="additions">
-          <pre id="console"></pre>
-        </div>
-        <div class="console-footer"><span>PS5 14.xx OFFLINE AUTOLOADER</span><span id="log-count">native bootstrap</span></div>
-      </section>
+    <main id="loader">
+      <pre id="console" role="log" aria-live="polite" aria-relevant="additions"></pre>
 
-      <p id="success-banner" class="success-banner" role="status" hidden></p>
+      <div id="progressContainer" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-state="running">
+        <div id="progressBar"></div>
+        <div id="progressLabel">Starting WebKit exploit...</div>
+      </div>
 
-      <p id="restart-banner" class="restart-banner" role="alert" hidden>
-        Something failed &mdash; please <strong>restart your PS5</strong> and reload this page to try again.
+      <p id="restart-banner" hidden>
+        Something failed &mdash; restart your PS5 and try again.
       </p>
     </main>
 
-    <!-- Native bootstrap: load the modular src/ chain entry. src/main.js loads
-         src/core.js (the logger that writes to #console above) and the rest of the
-         chain, then runs fontranges_main(). All on-screen output goes through #console. -->
+    <div id="footer">
+      <div id="buildInfo">PS5 14.xx JB v1.0.8 by Edigax &bull; ElNino (BreadJS) + WebKit Autoloader (itsPLK)</div>
+      <div id="sourceInfo"><a id="sourceLink" href="https://github.com/Edigax/ps5-14xx-host">github.com/Edigax/ps5-14xx-host</a></div>
+    </div>
+
     <script>
       (function () {
-        // Offline autoloader: load src/main.js from the AppCache-cached page.
-        // No query string (AppCache keys include the query) and no remote
-        // fallback, so the chain works with no network and no PC.
+        // Offline AppCache autoloader: load src/main.js with no query string
+        // (AppCache keys include query strings) and no network fallback.
         const script = document.createElement('script');
         script.src = 'src/main.js';
         script.async = false;

@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to publish (e.g. ps5-14xx-host-v1.0.7)'
+        description: 'Release tag to publish (e.g. ps5-14xx-host-v1.0.8)'
         required: true
-        default: 'ps5-14xx-host-v1.0.7'
+        default: 'ps5-14xx-host-v1.0.8'
 
 permissions:
   contents: write
@@ -33,7 +33,7 @@ jobs:
           elif [ -n "${{ github.event.inputs.tag }}" ]; then
             TAG="${{ github.event.inputs.tag }}"
           else
-            TAG="ps5-14xx-host-v1.0.7"
+            TAG="ps5-14xx-host-v1.0.8"
           fi
           VERSION="${TAG#ps5-14xx-host-v}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
@@ -145,7 +145,7 @@ jobs:
 
           ## PS5 14.xx Host {tag}
 
-          Powered directly by upstream **BreadJS ElNino** (`14.00 - 14.42`) and **eymenhuda / itsPLK `elnino-autoloader`** (`PS5 14.xx JB`, `HOST00014`).
+          Powered directly by upstream **BreadJS ElNino** (`14.00 - 14.42`) and **itsPLK `ps5-webkit-autoloader`** (`PS5 14.xx JB`, `HOST00014`).
 
           ### Downloads
           - `{elf}` &mdash; **PS5 14.xx JB Offline Tile ELF** (`HOST00014`, port `18184`): caches ElNino offline via AppCache and installs the Home Screen tile *(no `kstuff` ELF bundled yet)*

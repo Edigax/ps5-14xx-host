@@ -20,7 +20,8 @@
 
     body {
       font-family: -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif;
-      background: #041016;
+      background: #0f172a;
+      background: -webkit-linear-gradient(180deg, #0f172a 0%, #0b1220 100%);
       color: #e2e8f0;
       display: -webkit-box;
       display: -webkit-flex;
@@ -51,21 +52,21 @@
     main {
       max-width: 42rem;
       padding: 2rem;
+      width: 100%;
     }
 
     .logo {
       display: inline-block;
-      width: 7.5rem;
-      height: 7.5rem;
+      width: 8rem;
+      height: 8rem;
       margin-bottom: 1.5rem;
     }
 
     h1 {
-      font-size: 2.25rem;
-      font-weight: 700;
-      letter-spacing: 0.01em;
-      margin-bottom: 0.75rem;
-      color: #e2e8f0;
+      font-size: 2.35rem;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      margin-bottom: 0.9rem;
     }
 
     p {
@@ -75,8 +76,8 @@
     }
 
     #status {
-      font-size: 1.375rem;
-      font-weight: 600;
+      font-size: 1.45rem;
+      font-weight: 500;
       color: #38bdf8;
       margin-bottom: 0.5rem;
     }
@@ -87,9 +88,9 @@
       max-width: 30rem;
       height: 1.25rem;
       margin: 1.75rem auto 0;
-      background: #07182b;
-      border: 1px solid #1e3a5f;
-      border-radius: 6px;
+      background: #1b2436;
+      border: 1px solid #2c3e5a;
+      border-radius: 8px;
       overflow: hidden;
     }
 
@@ -99,7 +100,8 @@
       left: 0;
       height: 100%;
       width: 100%;
-      background: #155dfc;
+      background: #38bdf8;
+      background: -webkit-linear-gradient(90deg, #2563eb 0%, #38bdf8 100%);
       -webkit-transform: scaleX(0);
       transform: scaleX(0);
       -webkit-transform-origin: left center;
@@ -123,9 +125,10 @@
       -webkit-box-pack: center;
       -webkit-justify-content: center;
       justify-content: center;
-      color: #ffffff;
+      color: #fff;
       font-size: 0.8rem;
-      font-weight: 700;
+      font-weight: 600;
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
       z-index: 1;
       pointer-events: none;
     }
@@ -135,9 +138,9 @@
       width: 100%;
       max-width: 40rem;
       height: 12rem;
-      background: #07182b;
+      background: #05070d;
       border: 1px solid #1e3a5f;
-      border-radius: 6px;
+      border-radius: 8px;
       overflow-y: auto;
       text-align: left;
       font-family: monospace;
@@ -146,9 +149,12 @@
       color: #cbd5e1;
       white-space: pre-wrap;
       word-wrap: break-word;
+      margin-left: auto;
+      margin-right: auto;
     }
+
     #logContainer.error {
-      color: #ef4444;
+      color: #f87171;
     }
 
     #cacheCorruptOverlay {
@@ -157,7 +163,7 @@
       left: 0;
       width: 100%;
       height: 100%;
-      background: #041016;
+      background: rgba(2, 6, 23, 0.85);
       display: -webkit-box;
       display: -webkit-flex;
       display: flex;
@@ -171,16 +177,16 @@
     }
 
     #cacheCorruptOverlay .card {
-      background: #07182b;
-      border: 1px solid #1e3a5f;
-      border-radius: 8px;
+      background: #1b2436;
+      border: 1px solid #2c3e5a;
+      border-radius: 12px;
       max-width: 34rem;
       padding: 2rem;
       text-align: center;
     }
 
     #cacheCorruptOverlay h2 {
-      font-size: 1.5rem;
+      font-size: 1.6rem;
       font-weight: 600;
       color: #fbbf24;
       margin-bottom: 1rem;
@@ -211,18 +217,19 @@
       font-size: 1.125rem;
       font-weight: 600;
       padding: 0.75rem 1.5rem;
-      border-radius: 6px;
+      border-radius: 8px;
       border: none;
       cursor: pointer;
     }
 
     #cacheCorruptOverlay .btn.primary {
-      background: #155dfc;
-      color: #ffffff;
+      background: #2563eb;
+      background: -webkit-linear-gradient(90deg, #2563eb 0%, #38bdf8 100%);
+      color: #fff;
     }
 
     #cacheCorruptOverlay .btn.secondary {
-      background: #1e3a5f;
+      background: #334155;
       color: #e2e8f0;
     }
 
@@ -230,24 +237,35 @@
       display: none !important;
     }
 
-    main {
-      width: 100%;
-    }
-
     #detail { white-space: pre-line; }
 
     #status.success { color: #22c55e; }
     #status.error { color: #ef4444; }
-    #progress.success #progressBar { background: #22c55e; }
-    #progress.error #progressBar { background: #ef4444; }
+    #progress.success #progressBar {
+      background: #22c55e;
+      background: -webkit-linear-gradient(90deg, #16a34a 0%, #22c55e 100%);
+    }
+    #progress.error #progressBar {
+      background: #ef4444;
+      background: -webkit-linear-gradient(90deg, #dc2626 0%, #ef4444 100%);
+    }
     #progress.indeterminate #progressBar {
-      opacity: 0.7;
+      -webkit-animation: cachePulse 1.2s ease-in-out infinite alternate;
+      animation: cachePulse 1.2s ease-in-out infinite alternate;
+    }
+    @-webkit-keyframes cachePulse {
+      from { opacity: 0.35; }
+      to { opacity: 1; }
+    }
+    @keyframes cachePulse {
+      from { opacity: 0.35; }
+      to { opacity: 1; }
     }
 
     @media (max-width: 560px) {
       body { height: auto; display: block; }
       main { padding: 2rem 1rem; }
-      h1 { font-size: 1.85rem; }
+      h1 { font-size: 2rem; }
       #footer {
         position: static;
         width: 100%;
@@ -258,25 +276,23 @@
       #cacheCorruptOverlay .card { margin: 1rem; }
     }
   </style>
-
 </head>
 
 <body>
   <main>
     <img class="logo" src="/logo.png" alt="PS5 14.xx JB" />
-    <h1>PS5 14.xx JB</h1>
-    <p id="status">Caching offline content...</p>
-    <p id="detail">Please wait a moment. Do not close this page yet.</p>
+    <h1>PS5 14.xx JB Installer</h1>
+    <p id="status">Caching content...</p>
+    <p id="detail">Please wait a moment. Do not close this page yet!</p>
 
     <div id="progress" role="progressbar" aria-label="Cache download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
       <div id="progressBar"></div>
       <div id="percent">0%</div>
     </div>
     <div id="logContainer" hidden></div>
-
   </main>
 
-  <footer id="footer">PS5 14.xx JB Installer v[[VERSION_PLACEHOLDER]] (built [[BUILD_TIME_PLACEHOLDER]])<br />by Edigax &bull; ElNino by BreadJS, Ascend &amp; GK1899 &bull; Installer by eymenhuda &amp; itsPLK</footer>
+  <footer id="footer">PS5 14.xx JB Installer v[[VERSION_PLACEHOLDER]] by Edigax (built [[BUILD_TIME_PLACEHOLDER]])<br />Exploit: ElNino (BreadJS, Ascend, GK1899) &bull; Installer: itsPLK &bull; github.com/Edigax/ps5-14xx-host</footer>
 
   <div id="cacheCorruptOverlay" role="dialog" aria-modal="true" aria-labelledby="repairTitle" aria-describedby="repairMessage" hidden>
     <div class="card">
@@ -360,12 +376,9 @@
     match = ['PlayStation 5/' + fwArg, fwArg];
   }
   var fw = match ? parseFloat(match[1]) : 0;
-  var hasElnino = fw >= 14.00 && fw <= 14.42;
-  var unsupported = !!match && !hasElnino;
+  var hasElNino = fw >= 14.00 && fw <= 14.42;
+  var unsupported = !!match && !hasElNino;
 
-  // offerRepair defaults to true; pass false to report a failure without
-  // pointing at clearing WebKit data, which is the wrong remedy for anything
-  // that is not a genuine half-downloaded cache.
   function fail(message, offerRepair) {
     failed = true;
     stopLogs();
@@ -386,7 +399,6 @@
     setProgress(100);
     status.textContent = 'Installing homescreen shortcut...';
     detail.textContent = 'The offline cache is ready. Keep this page open.';
-    // Check the active cache before creating its homescreen shortcut.
     fetch('/app/' + version + '/__complete__')
       .then(function (response) { return response.text(); })
       .then(function (marker) {
@@ -428,7 +440,7 @@
   if (unsupported) {
     status.textContent = 'Unsupported firmware ' + match[1];
     status.className = 'error';
-    detail.textContent = 'Supported: 14.00-14.42 via ElNino.';
+    detail.textContent = 'Supported: 14.00–14.42 via ElNino.';
     progress.hidden = true;
     percent.hidden = true;
     fetch('/exit').catch(function () { });
@@ -463,8 +475,6 @@
   cache.addEventListener('cached', function () { downloading = false; install(); });
   cache.addEventListener('noupdate', function () { downloading = false; install(); });
   cache.addEventListener('updateready', function () {
-    // Once the cache is ready or the install has started, a late event is just
-    // in-flight noise and must not overwrite the success message.
     if (installing || failed || cacheReady) return;
     downloading = false;
     if (cache.status === cache.UPDATEREADY) {
