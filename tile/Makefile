@@ -1,4 +1,4 @@
-# Native installer plus a standalone PC setup host.
+# PS5 ElNino autoloader installer.
 PYTHON := python3
 LOADER ?= $(if $(wildcard third_party/ps5-webkit-remote-loader/installer/common/common.mk),third_party/ps5-webkit-remote-loader,../..)
 INSTALLER_COMMON := $(LOADER)/installer/common
@@ -26,23 +26,12 @@ ifndef BUILD_TITLE
 BUILD_TITLE := $(shell $(PYTHON) tools/gen_version.py --title)
 endif
 
-# Modular autoloader page carrying autoloader.js (selection orchestrator),
-# Wobkot Relapse, autoload.js, autoload.elf, and elfldr.elf.
-# All assets are cached individually via AppCache or served via HTTP.
-ELFLDR_TAG ?= $(shell git -C third_party/ps5-elfldr describe --tags --always 2>/dev/null || echo v0.27-b57d0e9)
-ELFLDR_VIRTUAL := shared/elfldr-ps5-$(ELFLDR_TAG).elf
-APP_PAGE := build/autoloader/index.html
-HOST_PAGE := build/host/index.html
 STAGE := frontend/dist
 REGISTRY := include/file_registry.h include/file_registry.c
 ICONS := assets/icon0.png assets/icon.ico
 # ElNino project logo (project-logo.png) is the homescreen icon and the
 # installer page logo; assets/icon0.png is a committed 512x512 copy of it.
 INSTALLER_LOGO := frontend/elnino/project-logo.png
-HOST_PAYLOAD ?= $(ELF)
-PAYLOAD_TAG ?= $(shell git -C third_party/ps5-unified-autoloader describe --tags --always 2>/dev/null || echo v0.1.6-e7093cd)
-AUTOLOAD_PAYLOAD_VIRTUAL ?= ps5-unified-autoloader-$(PAYLOAD_TAG).elf
-HOST_PAYLOAD_VIRTUAL ?= $(if $(filter-out installer.elf,$(notdir $(HOST_PAYLOAD))),$(notdir $(HOST_PAYLOAD)),webkit-autoloader-installer_v$(BUILD_VERSION).elf)
 
 # Optional cache-repair hardware test builds; use make clean all when changing.
 SIMULATE ?= 0
@@ -59,11 +48,8 @@ print-version:
 	@echo $(BUILD_VERSION)
 
 test:
-	$(PYTHON) tools/test_modular_build.py
-	node tools/test_elfldr_check.js
-	node tools/test_autoload_payload.js
+	$(PYTHON) tools/test_elnino_build.py
 	node tools/test_installer.js
-	node tools/test_selection_flow.js
 
 # Run on Linux or in the SDK container; PS5 services are stubbed.
 test-native:
@@ -75,9 +61,6 @@ assets/icon0.png:
 	@test -f $@ || (echo "Missing assets/icon0.png (512x512 copy of frontend/elnino/project-logo.png)" && exit 1)
 assets/icon.ico:
 	@test -f $@ || $(PYTHON) tools/gen_icons.py
-
-payload-deps:
-	./tools/download_deps.sh
 
 $(EMBEDDED_AUTOLOAD_C): payloads/autoload.elf tools/gen_embedded_autoload.py
 	$(PYTHON) tools/gen_embedded_autoload.py
@@ -106,27 +89,11 @@ $(ELF): registry icons $(SRCS) $(wildcard include/*.h) $(INSTALLER_COMMON_HEADER
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(SRCS) include/file_registry.c $(LIBS)
 	$(STRIP) $@
 
-# The setup host embeds the modular autoloader and installer ELF for PC serving.
-host: $(HOST_PAYLOAD) payload-deps assets/icon.ico
-	@mkdir -p build/host
-	$(PYTHON) tools/build_modular_page.py \
-	    --output-dir build/host \
-	    --loader-dir $(LOADER) \
-	    --title "$(BUILD_TITLE)" \
-	    --version $(BUILD_VERSION) \
-	    --elfldr-name $(notdir $(ELFLDR_VIRTUAL)) \
-	    --elfldr-bin build/deps/elfldr.elf \
-	    --payload-name $(HOST_PAYLOAD_VIRTUAL) \
-	    --payload-bin $(HOST_PAYLOAD)
-	$(PYTHON) $(LOADER)/tools/build_host.py \
-	    --dir build/host \
-	    --version $(BUILD_VERSION) --name "PS5 WEBKIT AUTOLOADER" --output webkit-autoloader-host.py
-
 dev: page
 	$(PYTHON) -m http.server 8123 --bind 127.0.0.1 --directory build/autoloader
 
 clean:
-	rm -rf $(STAGE) build/autoloader build/host
-	rm -f $(ELF) $(REGISTRY) $(EMBEDDED_AUTOLOAD_H) $(EMBEDDED_AUTOLOAD_C) include/wkali_version.h webkit-autoloader-host.py
+	rm -rf $(STAGE) build/autoloader
+	rm -f $(ELF) $(REGISTRY) $(EMBEDDED_AUTOLOAD_H) $(EMBEDDED_AUTOLOAD_C) include/wkali_version.h
 
-.PHONY: all version print-version test test-native icons payload-deps page registry host dev clean
+.PHONY: all version print-version test test-native icons page registry dev clean

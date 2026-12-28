@@ -6,91 +6,248 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>PS5 14.xx JB Installer v[[VERSION_PLACEHOLDER]] (built [[BUILD_TIME_PLACEHOLDER]])</title>
   <style>
-    * {
-      margin: 0;
-      padding: 0;
-      -webkit-box-sizing: border-box;
-      box-sizing: border-box;
+    :root {
+      color-scheme: dark;
+      --background: #000000;
+      --panel: #000000;
+      --line: #444444;
+      --text: #ffffff;
+      --muted: #b0b0b0;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", "Courier New", monospace;
     }
 
-    html,
-    body {
+    * { box-sizing: border-box; }
+
+    /* Same compact scale as the autoloader page: ~1rem = 9-10px at 1080p,
+       capped on 4K displays so the installer matches the app's smaller look. */
+    html {
       height: 100%;
+      overflow: hidden;
+      background: #000000;
+      font-size: clamp(8px, 0.92vmin, 10px);
     }
 
     body {
-      font-family: -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif;
-      background: #0f172a;
-      background: -webkit-linear-gradient(180deg, #0f172a 0%, #0b1220 100%);
-      color: #e2e8f0;
-      display: -webkit-box;
-      display: -webkit-flex;
-      display: flex;
-      -webkit-box-align: center;
-      -webkit-align-items: center;
-      align-items: center;
-      -webkit-box-pack: center;
-      -webkit-justify-content: center;
-      justify-content: center;
-      min-height: 100%;
-      text-align: center;
+      min-width: 320px;
+      height: 100vh;
+      height: 100dvh;
+      margin: 0;
+      overflow: hidden;
+      background: #000000;
+      color: var(--text);
+      font-family: var(--mono);
     }
 
-    #footer {
+    body::before {
+      content: "";
       position: fixed;
-      bottom: 12px;
-      left: 50%;
-      -webkit-transform: translateX(-50%);
-      transform: translateX(-50%);
-      font-size: 0.75rem;
-      color: #64748b;
-      line-height: 1.5;
-      text-align: center;
-      z-index: 20;
+      inset: 0 0 auto;
+      height: 0.2rem;
+      background: #ffffff;
     }
 
-    main {
-      max-width: 42rem;
-      padding: 2rem;
+    .page {
+      width: min(100% - 5.6rem, 132rem);
+      height: 100vh;
+      height: 100dvh;
+      margin: 0 auto;
+      padding: 0.8rem 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0.8rem;
+    }
+
+    .intro {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1.8rem;
       width: 100%;
+      flex: none;
+      text-align: left;
     }
 
-    .logo {
-      display: inline-block;
-      width: 8rem;
-      height: 8rem;
-      margin-bottom: 1.5rem;
+    .brand-row {
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+      flex: none;
     }
+
+    .project-logo {
+      width: 4.2rem;
+      height: 4.2rem;
+      flex: none;
+      object-fit: contain;
+    }
+
+    .brand-copy { display: flex; flex-direction: column; align-items: flex-start; gap: 0; }
 
     h1 {
-      font-size: 2.35rem;
-      font-weight: 600;
-      letter-spacing: 0.02em;
-      margin-bottom: 0.9rem;
+      margin: 0;
+      color: #ffffff;
+      font-family: inherit;
+      font-size: clamp(2.2rem, 3.4vmin, 3.4rem);
+      line-height: 1.1;
+      font-weight: 800;
+      letter-spacing: -0.05em;
+      white-space: normal;
     }
 
-    p {
-      font-size: 1.25rem;
-      line-height: 1.5;
-      color: #94a3b8;
+    .fork-title { font-size: inherit; font-weight: inherit; }
+    .installer-tag { color: var(--muted); font-size: inherit; font-weight: 650; }
+
+    .creators { margin: 0; color: var(--muted); font-size: 1.1rem; white-space: nowrap; }
+    .creators strong { color: #ffffff; font-weight: 650; }
+
+    .installer-meta {
+      margin: 0.2rem 0 0;
+      font-size: 1rem;
+      font-weight: 650;
+      letter-spacing: 0.2px;
+      color: var(--muted);
     }
 
-    #status {
-      font-size: 1.45rem;
+    .credits-area {
+      display: flex;
+      align-items: center;
+      gap: 1.8rem;
+      margin-left: auto;
+      flex: none;
+    }
+
+    .credits {
+      display: grid;
+      grid-template-columns: max-content;
+      gap: 0.1rem;
+      color: var(--muted);
+      font-size: 0.98rem;
       font-weight: 500;
-      color: #38bdf8;
-      margin-bottom: 0.5rem;
+      line-height: 1.35;
+    }
+
+    .credits p { margin: 0; }
+    .credits strong { color: #ffffff; font-weight: 650; }
+
+    .community-thanks {
+      display: flex;
+      flex-direction: column;
+      max-width: 21rem;
+      padding-left: 1.4rem;
+      border-left: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 0.98rem;
+      line-height: 1.35;
+      text-align: left;
+    }
+
+    .community-thanks strong { color: #ffffff; font-weight: 650; }
+
+    .console {
+      display: flex;
+      flex-direction: column;
+      flex: 1 1 auto;
+      width: 100%;
+      min-height: 0;
+      overflow: hidden;
+      background: #000000;
+      border: 1px solid #666666;
+      border-radius: 0;
+    }
+
+    .console-header, .console-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex: none;
+    }
+
+    .console-header {
+      height: 3.2rem;
+      padding: 0 1.2rem;
+      border-bottom: 1px solid #555555;
+      background: #000000;
+    }
+
+    .console-heading { display: flex; align-items: center; gap: 0.6rem; }
+
+    .console-icon {
+      display: grid;
+      place-items: center;
+      width: 1.8rem;
+      height: 1.8rem;
+      background: #ffffff;
+      color: #000000;
+      font-family: inherit;
+      font-weight: 700;
+      font-size: 0.85rem;
+      line-height: 1;
+    }
+
+    h2 {
+      margin: 0;
+      color: #ffffff;
+      font-family: inherit;
+      font-size: 1.15rem;
+      font-weight: 750;
+      letter-spacing: -0.02em;
+    }
+
+    .console-status {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      color: var(--muted);
+      font-size: 1rem;
+      font-weight: 650;
+      text-align: right;
+    }
+
+    .status-dot { width: 0.6rem; height: 0.6rem; flex: none; background: #ffffff; }
+
+    #status.success { color: #ffffff; }
+    #status.error { color: #ff6b6b; }
+
+    .installer-panel {
+      flex: none;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.9rem;
+      padding: 1rem 1.2rem 1.2rem;
+      border-bottom: 1px solid #333333;
+    }
+
+    #detail {
+      margin: 0;
+      max-width: 110rem;
+      color: #ffffff;
+      font-size: 1.45rem;
+      font-weight: 600;
+      line-height: 1.45;
+      text-align: center;
+      white-space: pre-line;
+    }
+
+    #detail.success {
+      max-width: none;
+      padding: 0.7rem 1.4rem;
+      border: 1px solid #ffffff;
+      font-size: 1.6rem;
+      font-weight: 700;
+      line-height: 1.4;
     }
 
     #progress {
       position: relative;
-      width: 100%;
-      max-width: 30rem;
-      height: 1.25rem;
-      margin: 1.75rem auto 0;
-      background: #1b2436;
-      border: 1px solid #2c3e5a;
-      border-radius: 8px;
+      width: min(100%, 72rem);
+      height: 2rem;
+      margin: 0 auto;
+      background: #000000;
+      border: 1px solid #666666;
+      border-radius: 0;
       overflow: hidden;
     }
 
@@ -100,8 +257,7 @@
       left: 0;
       height: 100%;
       width: 100%;
-      background: #38bdf8;
-      background: -webkit-linear-gradient(90deg, #2563eb 0%, #38bdf8 100%);
+      background: #ffffff;
       -webkit-transform: scaleX(0);
       transform: scaleX(0);
       -webkit-transform-origin: left center;
@@ -112,147 +268,32 @@
 
     #percent {
       position: absolute;
-      top: 0;
-      left: 0;
-      width: 100%;
-      height: 100%;
-      display: -webkit-box;
-      display: -webkit-flex;
-      display: flex;
-      -webkit-box-align: center;
-      -webkit-align-items: center;
-      align-items: center;
-      -webkit-box-pack: center;
-      -webkit-justify-content: center;
-      justify-content: center;
-      color: #fff;
-      font-size: 0.8rem;
-      font-weight: 600;
-      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+      top: 50%;
+      left: 50%;
+      -webkit-transform: translate(-50%, -50%);
+      transform: translate(-50%, -50%);
+      padding: 0.1rem 0.6rem;
+      background: #000000;
+      border: 1px solid #666666;
+      color: #ffffff;
+      font-family: inherit;
+      font-size: 0.95rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
       z-index: 1;
       pointer-events: none;
     }
 
-    #logContainer {
-      margin-top: 1rem;
-      width: 100%;
-      max-width: 40rem;
-      height: 12rem;
-      background: #05070d;
-      border: 1px solid #1e3a5f;
-      border-radius: 8px;
-      overflow-y: auto;
-      text-align: left;
-      font-family: monospace;
-      font-size: 0.8rem;
-      padding: 0.5rem;
-      color: #cbd5e1;
-      white-space: pre-wrap;
-      word-wrap: break-word;
-      margin-left: auto;
-      margin-right: auto;
-    }
-
-    #logContainer.error {
-      color: #f87171;
-    }
-
-    #cacheCorruptOverlay {
-      position: fixed;
-      top: 0;
-      left: 0;
-      width: 100%;
-      height: 100%;
-      background: rgba(2, 6, 23, 0.85);
-      display: -webkit-box;
-      display: -webkit-flex;
-      display: flex;
-      -webkit-box-align: center;
-      -webkit-align-items: center;
-      align-items: center;
-      -webkit-box-pack: center;
-      -webkit-justify-content: center;
-      justify-content: center;
-      z-index: 100;
-    }
-
-    #cacheCorruptOverlay .card {
-      background: #1b2436;
-      border: 1px solid #2c3e5a;
-      border-radius: 12px;
-      max-width: 34rem;
-      padding: 2rem;
-      text-align: center;
-    }
-
-    #cacheCorruptOverlay h2 {
-      font-size: 1.6rem;
-      font-weight: 600;
-      color: #fbbf24;
-      margin-bottom: 1rem;
-    }
-
-    #cacheCorruptOverlay p {
-      font-size: 1.125rem;
-      line-height: 1.6;
-      color: #cbd5e1;
-      margin-bottom: 1.5rem;
-    }
-
-    #cacheCorruptOverlay .actions {
-      display: -webkit-box;
-      display: -webkit-flex;
-      display: flex;
-      -webkit-box-pack: center;
-      -webkit-justify-content: center;
-      justify-content: center;
-      gap: 1rem;
-    }
-
-    #cacheCorruptOverlay .actions[hidden] {
-      display: none !important;
-    }
-
-    #cacheCorruptOverlay .btn {
-      font-size: 1.125rem;
-      font-weight: 600;
-      padding: 0.75rem 1.5rem;
-      border-radius: 8px;
-      border: none;
-      cursor: pointer;
-    }
-
-    #cacheCorruptOverlay .btn.primary {
-      background: #2563eb;
-      background: -webkit-linear-gradient(90deg, #2563eb 0%, #38bdf8 100%);
-      color: #fff;
-    }
-
-    #cacheCorruptOverlay .btn.secondary {
-      background: #334155;
-      color: #e2e8f0;
-    }
-
-    [hidden] {
-      display: none !important;
-    }
-
-    #detail { white-space: pre-line; }
-
-    #status.success { color: #22c55e; }
-    #status.error { color: #ef4444; }
-    #progress.success #progressBar {
-      background: #22c55e;
-      background: -webkit-linear-gradient(90deg, #16a34a 0%, #22c55e 100%);
-    }
-    #progress.error #progressBar {
-      background: #ef4444;
-      background: -webkit-linear-gradient(90deg, #dc2626 0%, #ef4444 100%);
-    }
+    #progress.success { border-color: #ffffff; }
+    #progress.success #progressBar { background: #ffffff; }
+    #progress.error { border-color: #ff6b6b; }
+    #progress.error #progressBar { background: #ff6b6b; }
     #progress.indeterminate #progressBar {
       -webkit-animation: cachePulse 1.2s ease-in-out infinite alternate;
       animation: cachePulse 1.2s ease-in-out infinite alternate;
     }
+
     @-webkit-keyframes cachePulse {
       from { opacity: 0.35; }
       to { opacity: 1; }
@@ -262,46 +303,187 @@
       to { opacity: 1; }
     }
 
-    @media (max-height: 680px) {
-      .logo { width: 5.5rem; height: 5.5rem; margin-bottom: 0.9rem; }
-      h1 { font-size: 1.9rem; margin-bottom: 0.5rem; }
-      p { font-size: 1.05rem; }
-      #status { font-size: 1.2rem; }
-      #progress { margin-top: 1rem; }
-      #logContainer { height: 7.5rem; margin-top: 0.75rem; }
+    #logContainer {
+      flex: 1;
+      min-height: 0;
+      width: 100%;
+      overflow-y: auto;
+      padding: 0.6rem 1.2rem 0.15rem;
+      background: #000000;
+      color: #ffffff;
+      font-family: var(--mono);
+      font-size: 1.2rem;
+      line-height: 1.45;
+      text-align: left;
+      white-space: pre-wrap;
+      word-wrap: break-word;
+      scrollbar-color: #b0b0b0 #000000;
     }
 
-    @media (max-width: 560px) {
-      body { height: auto; display: block; }
-      main { padding: 2rem 1rem; }
-      h1 { font-size: 2rem; }
-      #footer {
-        position: static;
-        width: 100%;
-        padding: 0 0.5rem 12px;
-        -webkit-transform: none;
-        transform: none;
+    #logContainer::-webkit-scrollbar { width: 0.6rem; }
+    #logContainer::-webkit-scrollbar-track { background: #000000; border-left: 1px solid #333333; }
+    #logContainer::-webkit-scrollbar-thumb { background: #b0b0b0; }
+    #logContainer.error { color: #ff6b6b; }
+
+    .console-footer {
+      height: 2.2rem;
+      padding: 0 1.2rem;
+      border-top: 1px solid #555555;
+      background: #000000;
+      color: var(--muted);
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+    }
+
+    #cacheCorruptOverlay {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: rgba(0, 0, 0, 0.88);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+    }
+
+    #cacheCorruptOverlay .card {
+      background: #000000;
+      border: 1px solid #ffffff;
+      border-radius: 0;
+      max-width: 56rem;
+      margin: 1.6rem;
+      padding: 2rem;
+      text-align: center;
+    }
+
+    #cacheCorruptOverlay h2 {
+      font-size: 1.9rem;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      color: #ffffff;
+      margin-bottom: 1rem;
+    }
+
+    #cacheCorruptOverlay p {
+      font-size: 1.15rem;
+      line-height: 1.5;
+      color: var(--muted);
+      margin-bottom: 1.5rem;
+    }
+
+    #cacheCorruptOverlay .actions {
+      display: flex;
+      justify-content: center;
+      gap: 1rem;
+    }
+
+    #cacheCorruptOverlay .actions[hidden] { display: none !important; }
+
+    #cacheCorruptOverlay .btn {
+      font-family: inherit;
+      font-size: 1.1rem;
+      font-weight: 700;
+      padding: 0.7rem 1.4rem;
+      border-radius: 0;
+      border: 1px solid #ffffff;
+      cursor: pointer;
+    }
+
+    #cacheCorruptOverlay .btn.primary {
+      background: #ffffff;
+      color: #000000;
+    }
+
+    #cacheCorruptOverlay .btn.secondary {
+      background: #000000;
+      color: #ffffff;
+    }
+
+    [hidden] { display: none !important; }
+
+    @media (max-width: 980px) {
+      .intro { flex-direction: column; gap: 1.2rem; }
+      .credits-area { margin-left: 0; }
+    }
+
+    @media (max-width: 940px) {
+      .credits-area { flex-direction: column; gap: 0.8rem; }
+      .community-thanks {
+        max-width: none;
+        padding: 0.7rem 0 0;
+        border-left: 0;
+        border-top: 1px solid var(--line);
+        text-align: center;
       }
-      #cacheCorruptOverlay .card { margin: 1rem; }
+    }
+
+    @media (max-width: 700px) {
+      .credits { grid-template-columns: minmax(0, 1fr); gap: 0.1rem; }
+    }
+
+    @media (max-width: 520px) {
+      .page { width: min(100% - 2.8rem, 68rem); padding-top: 5.4rem; padding-bottom: 1.2rem; }
+      .brand-row { gap: 0.7rem; }
+      .project-logo { width: 4.4rem; height: 4.4rem; }
+      .creators { font-size: 1.1rem; }
+      .credits { font-size: 1.1rem; }
+      .community-thanks { font-size: 1.1rem; }
+      .console-header { padding: 0 1.6rem; }
+      #logContainer { padding: 1.7rem 1.6rem; }
+      .console-footer { padding: 0 1.6rem; }
     }
   </style>
 </head>
 
 <body>
-  <main>
-    <img class="logo" src="/logo.png" alt="PS5 14.xx JB" />
-    <h1>PS5 14.xx JB Installer</h1>
-    <p id="status">Caching content...</p>
-    <p id="detail">Please wait a moment. Do not close this page yet!</p>
+  <main class="page">
+    <header class="intro">
+      <div class="brand-row">
+        <img class="project-logo" src="/logo.png" alt="PS5 14.xx JB" />
+        <div class="brand-copy">
+          <h1>PS5 14.xx JB <span class="installer-tag">Installer</span></h1>
+          <p class="creators">by <strong>Edigax</strong> &bull; ElNino by <strong>BreadJS</strong>, <strong>Ascend</strong> &amp; <strong>GK1899</strong></p>
+          <p class="installer-meta">v[[VERSION_PLACEHOLDER]] &mdash; built [[BUILD_TIME_PLACEHOLDER]]</p>
+        </div>
+      </div>
+      <div class="credits-area">
+        <div class="credits" aria-label="Credits">
+          <p><strong>eymenhuda &amp; itsPLK</strong> &mdash; Offline tile autoloader</p>
+          <p><strong>SSN (Jaden Miller)</strong> &mdash; FontRanges userland R/W</p>
+          <p><strong>john-tornblom</strong> &mdash; elfldr bootstrap</p>
+        </div>
+        <aside class="community-thanks" aria-label="Offline status">
+          <strong>100% Offline Tile</strong>
+          <span>Stages AppCache + autoload.elf.</span>
+        </aside>
+      </div>
+    </header>
 
-    <div id="progress" role="progressbar" aria-label="Cache download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-      <div id="progressBar"></div>
-      <div id="percent">0%</div>
-    </div>
-    <div id="logContainer" hidden></div>
+    <section class="console" aria-label="Installer output">
+      <div class="console-header">
+        <div class="console-heading">
+          <span class="console-icon" aria-hidden="true">&gt;_</span>
+          <h2>Installer</h2>
+        </div>
+        <span class="console-status"><span class="status-dot" aria-hidden="true"></span><span id="status">Caching content...</span></span>
+      </div>
+
+      <div class="installer-panel">
+        <p id="detail">Please wait a moment. Do not close this page yet!</p>
+        <div id="progress" role="progressbar" aria-label="Cache download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div id="progressBar"></div>
+          <div id="percent">0%</div>
+        </div>
+      </div>
+
+      <div id="logContainer" role="log" aria-live="polite" hidden></div>
+
+      <div class="console-footer"><span>CONSOLE OUTPUT</span><span id="footer">WebKit AppCache</span></div>
+    </section>
   </main>
-
-  <footer id="footer">PS5 14.xx JB Installer v[[VERSION_PLACEHOLDER]] by Edigax (built [[BUILD_TIME_PLACEHOLDER]])<br />Exploit: ElNino (BreadJS, Ascend, GK1899) &bull; Installer: itsPLK &bull; github.com/Edigax/ps5-14xx-host</footer>
 
   <div id="cacheCorruptOverlay" role="dialog" aria-modal="true" aria-labelledby="repairTitle" aria-describedby="repairMessage" hidden>
     <div class="card">
@@ -385,14 +567,18 @@
     match = ['PlayStation 5/' + fwArg, fwArg];
   }
   var fw = match ? parseFloat(match[1]) : 0;
-  var hasElNino = fw >= 14.00 && fw <= 14.42;
-  var unsupported = !!match && !hasElNino;
+  var hasElnino = fw >= 14.00 && fw <= 14.42;
+  var unsupported = !!match && !hasElnino;
 
+  // offerRepair defaults to true; pass false to report a failure without
+  // pointing at clearing WebKit data, which is the wrong remedy for anything
+  // that is not a genuine half-downloaded cache.
   function fail(message, offerRepair) {
     failed = true;
     stopLogs();
     status.textContent = message;
     status.className = 'error';
+    detail.className = '';
     detail.textContent = '';
     progress.className = 'error';
     logContainer.className = 'error';
@@ -408,6 +594,7 @@
     setProgress(100);
     status.textContent = 'Installing homescreen shortcut...';
     detail.textContent = 'The offline cache is ready. Keep this page open.';
+    // Check the active cache before creating its homescreen shortcut.
     fetch('/app/' + version + '/__complete__')
       .then(function (response) { return response.text(); })
       .then(function (marker) {
@@ -424,6 +611,7 @@
         status.textContent = 'Installed successfully';
         status.className = 'success';
         progress.className = 'success';
+        detail.className = 'success';
         detail.textContent = 'Reboot, then open PS5 14.xx JB from the homescreen. You can close this page.';
       })
       .catch(function (error) { fail(error.message); });
@@ -449,7 +637,7 @@
   if (unsupported) {
     status.textContent = 'Unsupported firmware ' + match[1];
     status.className = 'error';
-    detail.textContent = 'Supported: 14.00–14.42 via ElNino.';
+    detail.textContent = 'Supported: 14.00-14.42 via ElNino.';
     progress.hidden = true;
     percent.hidden = true;
     fetch('/exit').catch(function () { });
@@ -484,8 +672,14 @@
   cache.addEventListener('cached', function () { downloading = false; install(); });
   cache.addEventListener('noupdate', function () { downloading = false; install(); });
   cache.addEventListener('updateready', function () {
+    // Once the cache is ready or the install has started, a late event is just
+    // in-flight noise and must not overwrite the success message.
     if (installing || failed || cacheReady) return;
     downloading = false;
+    // swapCache() throws InvalidStateError unless the cache is genuinely
+    // UPDATEREADY, which is not the case when an update finished having replaced
+    // nothing. Never fatal: install() re-reads the __complete__ marker, so an
+    // unswapped cache is still validated before the shortcut is created.
     if (cache.status === cache.UPDATEREADY) {
       try { cache.swapCache(); } catch (error) { /* already the active cache */ }
     }
@@ -493,6 +687,8 @@
   });
   cache.addEventListener('error', function () {
     if (failed || cacheReady || installing) return;
+    // An error mid-download means a half-written cache, which clearing WebKit
+    // data can fix. An error during the manifest check does not.
     if (downloading) fail('Cache download failed. Run the installer again or clear WebKit data.');
     else fail('The offline cache could not be checked. Run the installer again.', false);
   });

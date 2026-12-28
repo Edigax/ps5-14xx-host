@@ -7,9 +7,13 @@ lists in the AppCache manifest. The staged page contains only the files the
 ElNino chain actually loads offline:
 
   index.html, styles.css, project-logo.png, elfldr.elf
-  src/core.js, src/main.js, src/userland.js
+  src/core.js, src/main.js
   src/firmware/**, src/webkit/**
-  src/native/{boot.fast,rop,call,arena}.js
+  src/native/boot.fast.min.js
+
+The readable boot.fast.js and the retired native helper modules (rop.js,
+call.js, arena.js, userland.js) stay in the source tree for development but
+are not staged, because the boot helpers are inlined in src/core.js.
 
 No Wobkot/remote-loader runtime is staged: ElNino carries its own WebKit and
 kernel exploit for PS5 14.00-14.42 and starts its bundled elfldr itself.
@@ -25,18 +29,26 @@ from gen_version import get_version_info
 REQUIRED_FILES = (
     "index.html",
     "styles.css",
+    "project-logo.png",
     "elfldr.elf",
     "src/main.js",
     "src/core.js",
-    "src/native/boot.fast.js",
-    "src/native/rop.js",
-    "src/native/call.js",
-    "src/native/arena.js",
-    "src/userland.js",
+    "src/native/boot.fast.min.js",
     "src/webkit/arw.js",
     "src/webkit/fontranges-entry.js",
     "src/firmware/supported.js",
     "src/firmware/impl.js",
+)
+
+# Present in source for development/debugging but never staged into the
+# installer: the page loads boot.fast.min.js and the boot helpers are inlined.
+UNSTAGED_FILES = (
+    "src/native/boot.fast.js",
+    "src/native/boot.original.js",
+    "src/native/rop.js",
+    "src/native/call.js",
+    "src/native/arena.js",
+    "src/userland.js",
 )
 
 
@@ -66,6 +78,11 @@ def main():
     if os.path.isdir(output_dir):
         shutil.rmtree(output_dir)
     shutil.copytree(source_dir, output_dir)
+
+    for relative in UNSTAGED_FILES:
+        stale = os.path.join(output_dir, relative)
+        if os.path.isfile(stale):
+            os.remove(stale)
 
     # The ElNino page is static (no template placeholders), but stamp the
     # build version/time into the document title so the cached app shows it.

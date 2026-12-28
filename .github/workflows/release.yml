@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to publish (e.g. ps5-14xx-host-v1.0.8)'
+        description: 'Release tag to publish (e.g. ps5-14xx-host-v1.0.9)'
         required: true
-        default: 'ps5-14xx-host-v1.0.8'
+        default: 'ps5-14xx-host-v1.0.9'
 
 permissions:
   contents: write
@@ -33,7 +33,7 @@ jobs:
           elif [ -n "${{ github.event.inputs.tag }}" ]; then
             TAG="${{ github.event.inputs.tag }}"
           else
-            TAG="ps5-14xx-host-v1.0.8"
+            TAG="ps5-14xx-host-v1.0.9"
           fi
           VERSION="${TAG#ps5-14xx-host-v}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
@@ -62,7 +62,9 @@ jobs:
             ps5-webkit-autoloader-sdk make clean all
 
           cp tile/installer.elf "./${ELF}"
+          cp payloads/kstuff-14xx-v0.1.7.elf "./kstuff-14xx-v0.1.7.elf"
           test -s "./${ELF}"
+          test -s "./kstuff-14xx-v0.1.7.elf"
 
       - name: Upload Linux build artifacts
         uses: actions/upload-artifact@v4
@@ -72,6 +74,7 @@ jobs:
           path: |
             ps5-14xx-webkit-autoloader-v*.elf
             ps5-14xx-host-v*.py
+            kstuff-14xx-v0.1.7.elf
             tile/assets/icon.ico
           retention-days: 1
 
@@ -130,25 +133,27 @@ jobs:
           ELF="ps5-14xx-webkit-autoloader-v${VERSION}.elf"
           PY="ps5-14xx-host-v${VERSION}.py"
           EXE="ps5-14xx-host-v${VERSION}.exe"
+          KSTUFF="kstuff-14xx-v0.1.7.elf"
 
-          sha256sum "$ELF" "$PY" "$EXE" > sha256sums.txt
+          sha256sum "$ELF" "$PY" "$EXE" "$KSTUFF" > sha256sums.txt
 
           for OLD in $(gh release list --repo "$GITHUB_REPOSITORY" --limit 50 --json tagName --jq '.[].tagName'); do
             if [ "$OLD" != "$TAG" ]; then
               gh release delete "$OLD" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
             fi
           done
-          python3 - "$TAG" "$ELF" "$PY" "$EXE" <<'PY'
+          python3 - "$TAG" "$ELF" "$PY" "$EXE" "$KSTUFF" <<'PY'
           import pathlib, sys
-          tag, elf, py, exe = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+          tag, elf, py, exe, kstuff = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
           notes = f"""> **Testing Disclaimer:** Please test carefully before relying on new builds on your console. `14.xx` exploitation (`14.00 - 14.42`) is still experimental and may cause **system instability, unexpected reboots, or kernel panics**.
 
           ## PS5 14.xx Host {tag}
 
-          Powered directly by upstream **BreadJS ElNino** (`14.00 - 14.42`) and **itsPLK `ps5-webkit-autoloader`** (`PS5 14.xx JB`, `HOST00014`).
+          Updated cleanly from upstream **BreadJS ElNino** (`c8f63be` — stability PR #54 + batched beacons PR #16), **eymenhuda `elnino-autoloader v1.0.7`** (`boot.fast.min.js`, parallel script loading, safe timings, `HOST00014`), and **`Fenix46/kstuff-ng-14.xx` `v0.1.7`**.
 
           ### Downloads
-          - `{elf}` &mdash; **PS5 14.xx JB Offline Tile ELF** (`HOST00014`, port `18184`): caches ElNino offline via AppCache and installs the Home Screen tile *(no `kstuff` ELF bundled yet)*
+          - `{elf}` &mdash; **PS5 14.xx JB Offline Tile ELF** (`HOST00014`, port `18184`): caches ElNino offline via AppCache and installs the Home Screen tile
+          - `{kstuff}` &mdash; **`kstuff` for PS5 `14.00 - 14.42`** (`Fenix46/kstuff-ng-14.xx v0.1.7` — live `RifMgr` signature patches &amp; FPKG `ppfs` hardening)
           - `{exe}` &mdash; **Windows Self-Hosting DNS + Web Server** (100% offline LAN exploit host + Payload Manager)
           - `{py}` &mdash; **macOS / Linux / Python Self-Hosting DNS + Web Server** (`sudo python3 {py}`)
           - `sha256sums.txt` &mdash; SHA-256 checksums
@@ -166,4 +171,5 @@ jobs:
             "${ELF}" \
             "${EXE}" \
             "${PY}" \
+            "${KSTUFF}" \
             sha256sums.txt

